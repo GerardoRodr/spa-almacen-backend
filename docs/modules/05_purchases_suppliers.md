@@ -1102,4 +1102,72 @@ Elimina el archivo fisico almacenado en disco y su registro `DocumentAttachment`
 }
 ```
 
+---
+
+### 3.11 Eliminar Compra Fisicamente con Trazabilidad en Kardex (Exclusivo ADMIN)
+Elimina fisicamente un comprobante de compra y sus detalles/adjuntos preservando la trazabilidad inmutable (append-only) en el Kardex mediante un movimiento `REVERSAL_EXIT`.
+
+- **Metodo:** `DELETE`
+- **Ruta:** `/api/v1/purchases/:id`
+- **Acceso:** Protegido (Exclusivo `ADMIN`; `MODERATOR` y `WAREHOUSE_KEEPER` reciben `403 Forbidden`)
+- **Cabeceras:**
+  - `Authorization: Bearer <accessToken_admin>`
+  - `Content-Type: application/json`
+
+#### Parametros
+- `id` (URL Path): UUID del comprobante de compra.
+
+#### Request Body (`DeletePurchaseDto`)
+| Campo | Tipo | Obligatorio | Descripcion |
+|---|---|---|---|
+| `deletionReason` | string (5..500 chars) | Si | Motivo obligatorio de la eliminacion fisica del comprobante. |
+
+#### Reglas de Negocio y Transaccionalidad ACID
+1. **Compra activa (`isReverted = false`) con bienes fisicos:** Valida que exista stock libre disponible (`physicalQty - reservedQty - loanedQty >= baseQty`, retornando `400 Bad Request` si es insuficiente), recalcula de forma inversa el CPP (`averageCost`), marca el movimiento `PURCHASE_ENTRY` asociado como revertido (`isReverted = true`) y genera un `Movement` de tipo `REVERSAL_EXIT` con `items` vinculados a `reversesMovementId` y observacion `[ELIMINACION FISICA DE COMPRA] ...`.
+2. **Compra previamente anulada (`isReverted = true`) o solo de servicios (`ItemType.SERVICE`):** Omite el ajuste de `Stock` y no modifica movimientos previos `PURCHASE_ENTRY`; genera un movimiento de auditoria `REVERSAL_EXIT` sin `items` y con `reversesMovementId = null`.
+3. **Limpieza referencial y fisica:** Limpia referencias huerfanas `replacedById` que apunten a la compra eliminada, ejecuta `prisma.purchase.delete` dentro de la transaccion y elimina del almacenamiento en disco (`StorageService.deleteFile`) los archivos adjuntos asociados tras confirmar la transaccion.
+
+#### Respuestas
+**200 OK - Compra eliminada fisicamente:**
+```json
+{
+  "deleted": true,
+  "purchaseId": "purch-uuid-1",
+  "wasAlreadyReverted": false,
+  "kardexMovement": {
+    "id": "mov-uuid-rev",
+    "movementNumber": "MOV-2026-00095",
+    "type": "REVERSAL_EXIT"
+  },
+  "message": "Compra FACTURA F001-0004523 eliminada fisicamente. Trazabilidad registrada en Kardex (MOV-2026-00095)."
+}
+```
+
+**400 Bad Request - Stock disponible insuficiente o motivo invalido:**
+```json
+{
+  "statusCode": 400,
+  "message": "No se puede anular la compra: el insumo MAT-CEM-001 solo tiene 10 unidades libres en almacen y se requieren retirar 50. Revierta primero los consumos, prestamos o transferencias posteriores.",
+  "error": "Bad Request"
+}
+```
+
+**403 Forbidden - Usuario sin rol ADMIN:**
+```json
+{
+  "statusCode": 403,
+  "message": "Solo los administradores pueden eliminar compras fisicamente",
+  "error": "Forbidden"
+}
+```
+
+**404 Not Found - Compra inexistente:**
+```json
+{
+  "statusCode": 404,
+  "message": "Compra no encontrada",
+  "error": "Not Found"
+}
+```
+
 > Nota RBAC: Para `WAREHOUSE_KEEPER`, todas las claves financieras en las respuestas de `GET /purchases`, `GET /purchases/:id`, `POST /purchases`, `POST /purchases/:id/revert`, `PATCH /purchases/:id` y `POST /purchases/:id/replace` (incluyendo `unitPriceOriginal`, `unitCostBasePEN`, `subtotalPEN`, `igvAmountPEN`, `totalAmountPEN`, `discountValue`, `discountAmountPEN`, `totalSubtotalPEN`, `totalIgvPEN`, `averageCost` y `newWarehouseAverageCost`) son enmascaradas automaticamente por `CostMaskingInterceptor`. Para obtener unicamente compras activas usar `?voidFilter=ACTIVE_ONLY` (o `?includeReverted=false`), para anuladas `?voidFilter=VOIDED_ONLY` y para modificadas `?onlyEdited=true`.

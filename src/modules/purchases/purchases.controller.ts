@@ -29,6 +29,7 @@ import { PurchaseFilterDto } from './dto/purchase-filter.dto.js';
 import { PriceComparisonQueryDto } from './dto/price-comparison-query.dto.js';
 import { ValuatePurchaseDto } from './dto/valuate-purchase.dto.js';
 import { RevertPurchaseDto } from './dto/revert-purchase.dto.js';
+import { DeletePurchaseDto } from './dto/delete-purchase.dto.js';
 import { UpdatePurchaseMetadataDto } from './dto/update-purchase-metadata.dto.js';
 import { ReplacePurchaseDto } from './dto/replace-purchase.dto.js';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
@@ -217,6 +218,30 @@ export class PurchasesController {
     @CurrentUser() user: { id: string; role: Role },
   ) {
     return this.purchasesService.replacePurchase(id, dto, user);
+  }
+
+  @Delete(':id')
+  @Roles(Role.ADMIN)
+  @ApiOperation({
+    summary:
+      'Eliminar fisicamente una compra con trazabilidad append-only en Kardex (Exclusivo ADMIN)',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Compra eliminada fisicamente y trazabilidad asentada en Kardex',
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Stock disponible insuficiente para revertir compra activa o motivo invalido',
+  })
+  @ApiResponse({ status: 403, description: 'Operacion exclusiva del rol ADMIN' })
+  @ApiResponse({ status: 404, description: 'Compra no encontrada' })
+  deletePurchase(
+    @Param('id') id: string,
+    @Body() dto: DeletePurchaseDto,
+    @CurrentUser() user: { id: string; role: Role },
+  ) {
+    return this.purchasesService.deletePurchase(id, dto, user);
   }
 
   @Post(':id/attachments')

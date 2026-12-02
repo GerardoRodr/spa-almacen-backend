@@ -4,6 +4,7 @@ import {
   BadRequestException,
   ForbiddenException,
   ConflictException,
+  Optional,
 } from '@nestjs/common';
 import {
   Currency,
@@ -15,11 +16,13 @@ import {
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { SequenceGeneratorService } from '../../common/services/sequence-generator.service.js';
+import { StorageService } from '../documents/storage.service.js';
 import { CreatePurchaseDto } from './dto/create-purchase.dto.js';
 import { PurchaseFilterDto } from './dto/purchase-filter.dto.js';
 import { PriceComparisonQueryDto } from './dto/price-comparison-query.dto.js';
 import { ValuatePurchaseDto } from './dto/valuate-purchase.dto.js';
 import { RevertPurchaseDto } from './dto/revert-purchase.dto.js';
+import { DeletePurchaseDto } from './dto/delete-purchase.dto.js';
 import { UpdatePurchaseMetadataDto } from './dto/update-purchase-metadata.dto.js';
 import { ReplacePurchaseDto } from './dto/replace-purchase.dto.js';
 
@@ -28,6 +31,7 @@ export class PurchasesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly sequenceGenerator: SequenceGeneratorService,
+    @Optional() private readonly storageService?: StorageService,
   ) {}
 
   // Helper matematico unico para calcular descuentos, costo unitario neto en PEN y subtotal de linea
@@ -1393,53 +1397,36 @@ export class PurchasesService {
     });
   }
 
-  // Logica interna de reversion de compra reutilizable en revertPurchase y replacePurchase
-  private async revertInTransaction(
+  // Valida stock libre disponible y recalcula CPP inverso para bienes fisicos de una compra
+  private async reverseStockAndBuildReversalItems(
     tx: Prisma.TransactionClient,
-    id: string,
-    reversalReason: string,
-    user: { id: string; role: Role },
-  ) {
-    const purchase = await tx.purchase.findUnique({
-      where: { id },
-      include: {
-        details: {
-          include: {
-            item: {
-              select: { id: true, sku: true, name: true, type: true },
-            },
-          },
-        },
-      },
-    });
-
-    if (!purchase) {
-      throw new NotFoundException('Comprobante de compra no encontrado');
-    }
-
-    if (purchase.isReverted) {
-      throw new ConflictException('La compra ya fue anulada previamente');
-    }
-
-    const warehouseId = purchase.warehouseId;
-    if (!warehouseId) {
-      throw new BadRequestException(
-        'La compra no tiene un almacen asociado para revertir existencias',
-      );
-    }
-
-    if (user.role === Role.WAREHOUSE_KEEPER) {
-      const allowedIds = await this.getAllowedWarehouseIds(user.id);
-      if (!allowedIds.includes(warehouseId)) {
-        throw new ForbiddenException(
-          'No tiene permisos para anular compras de este almacen',
-        );
-      }
-    }
-
-    const reasonTrimmed = reversalReason.trim();
-    const now = new Date();
-    const reversalItemsData = [];
+    purchase: {
+      id: string;
+      details: Array<{
+        itemId: string;
+        baseQty: Prisma.Decimal | number | string;
+        unitCostBasePEN: Prisma.Decimal | number | string;
+        item: {
+          sku: string;
+          type?: ItemType | null;
+        } | null;
+      }>;
+    },
+    warehouseId: string,
+  ): Promise<
+    Array<{
+      itemId: string;
+      quantity: number;
+      unitCostSnapshot: number;
+      totalCostSnapshot: number;
+    }>
+  > {
+    const reversalItemsData: Array<{
+      itemId: string;
+      quantity: number;
+      unitCostSnapshot: number;
+      totalCostSnapshot: number;
+    }> = [];
 
     for (const detail of purchase.details) {
       if (detail.item?.type === ItemType.SERVICE) {
@@ -1466,7 +1453,7 @@ export class PurchasesService {
 
       if (!stock || availableForExit < qRev) {
         throw new BadRequestException(
-          `No se puede anular la compra: el insumo ${detail.item.sku} solo tiene ${availableForExit} unidades libres en almacen y se requieren retirar ${qRev}. Revierta primero los consumos, prestamos o transferencias posteriores.`,
+          `No se puede anular la compra: el insumo ${detail.item?.sku ?? detail.itemId} solo tiene ${availableForExit} unidades libres en almacen y se requieren retirar ${qRev}. Revierta primero los consumos, prestamos o transferencias posteriores.`,
         );
       }
 
@@ -1520,6 +1507,61 @@ export class PurchasesService {
         totalCostSnapshot: Number((qRev * cRev).toFixed(2)),
       });
     }
+
+    return reversalItemsData;
+  }
+
+  // Logica interna de reversion de compra reutilizable en revertPurchase y replacePurchase
+  private async revertInTransaction(
+    tx: Prisma.TransactionClient,
+    id: string,
+    reversalReason: string,
+    user: { id: string; role: Role },
+  ) {
+    const purchase = await tx.purchase.findUnique({
+      where: { id },
+      include: {
+        details: {
+          include: {
+            item: {
+              select: { id: true, sku: true, name: true, type: true },
+            },
+          },
+        },
+      },
+    });
+
+    if (!purchase) {
+      throw new NotFoundException('Comprobante de compra no encontrado');
+    }
+
+    if (purchase.isReverted) {
+      throw new ConflictException('La compra ya fue anulada previamente');
+    }
+
+    const warehouseId = purchase.warehouseId;
+    if (!warehouseId) {
+      throw new BadRequestException(
+        'La compra no tiene un almacen asociado para revertir existencias',
+      );
+    }
+
+    if (user.role === Role.WAREHOUSE_KEEPER) {
+      const allowedIds = await this.getAllowedWarehouseIds(user.id);
+      if (!allowedIds.includes(warehouseId)) {
+        throw new ForbiddenException(
+          'No tiene permisos para anular compras de este almacen',
+        );
+      }
+    }
+
+    const reasonTrimmed = reversalReason.trim();
+    const now = new Date();
+    const reversalItemsData = await this.reverseStockAndBuildReversalItems(
+      tx,
+      purchase,
+      warehouseId,
+    );
 
     let reversalMovement: {
       id: string;
@@ -1776,5 +1818,167 @@ export class PurchasesService {
 
       return newPurchase;
     });
+  }
+
+  // Eliminacion fisica de compra exclusiva ADMIN con trazabilidad append-only en Kardex
+  async deletePurchase(
+    id: string,
+    dto: DeletePurchaseDto,
+    user: { id: string; role: Role },
+  ) {
+    if (user.role !== Role.ADMIN) {
+      throw new ForbiddenException(
+        'Solo los administradores pueden eliminar compras fisicamente',
+      );
+    }
+
+    const reasonTrimmed = dto.deletionReason.trim();
+    if (reasonTrimmed.length < 5) {
+      throw new BadRequestException(
+        'El motivo de eliminacion debe tener al menos 5 caracteres',
+      );
+    }
+
+    const txResult = await this.prisma.$transaction(async (tx) => {
+      const purchase = await tx.purchase.findUnique({
+        where: { id },
+        include: {
+          supplier: { select: { id: true, businessName: true, taxId: true } },
+          warehouse: { select: { id: true, name: true } },
+          details: {
+            include: {
+              item: { select: { id: true, sku: true, name: true, type: true } },
+            },
+          },
+          documents: { select: { id: true, storedPath: true } },
+        },
+      });
+
+      if (!purchase) {
+        throw new NotFoundException('Compra no encontrada');
+      }
+
+      const voucherLabel = this.buildVoucherLabel(
+        purchase.voucherType,
+        purchase.invoiceSeries,
+      );
+      const supplierLabel = purchase.supplier?.businessName ?? 'Proveedor';
+      const totalFormatted = Number(purchase.totalAmountPEN ?? 0).toFixed(2);
+      const auditObservation = `[ELIMINACION FISICA DE COMPRA] ${voucherLabel} - Proveedor: ${supplierLabel} - Total: S/ ${totalFormatted}${purchase.isReverted ? ' (Compra previamente anulada)' : ''}. Motivo: ${reasonTrimmed}`;
+      const now = new Date();
+
+      let kardexMovement: {
+        id: string;
+        movementNumber: string;
+        type: MovementType;
+      };
+
+      const hasPhysicalDetails = purchase.details.some(
+        (d) => d.item?.type !== ItemType.SERVICE,
+      );
+
+      if (!purchase.isReverted && hasPhysicalDetails) {
+        if (!purchase.warehouseId) {
+          throw new BadRequestException(
+            'La compra no tiene un almacen destino asociado para revertir el stock',
+          );
+        }
+
+        const reversalItemsData = await this.reverseStockAndBuildReversalItems(
+          tx,
+          purchase,
+          purchase.warehouseId,
+        );
+
+        const originalMovement = await this.findAssociatedPurchaseEntryMovement(
+          tx,
+          purchase,
+          purchase.warehouseId,
+        );
+
+        if (originalMovement) {
+          await tx.movement.update({
+            where: { id: originalMovement.id },
+            data: {
+              isReverted: true,
+              revertedAt: now,
+              revertedById: user.id,
+              reversalReason: auditObservation,
+            },
+          });
+        }
+
+        const movementNumber = await this.sequenceGenerator.getNextCode(
+          tx,
+          'MOV',
+        );
+        kardexMovement = await tx.movement.create({
+          data: {
+            movementNumber,
+            type: MovementType.REVERSAL_EXIT,
+            originWarehouseId: purchase.warehouseId,
+            destWarehouseId: null,
+            userId: user.id,
+            reversesMovementId: originalMovement?.id ?? null,
+            observation: auditObservation,
+            items: {
+              create: reversalItemsData,
+            },
+          },
+        });
+      } else {
+        // Compra previamente anulada o solo de servicios: asentar registro de auditoria sin tocar stock ni PURCHASE_ENTRY
+        const movementNumber = await this.sequenceGenerator.getNextCode(
+          tx,
+          'MOV',
+        );
+        kardexMovement = await tx.movement.create({
+          data: {
+            movementNumber,
+            type: MovementType.REVERSAL_EXIT,
+            originWarehouseId: purchase.warehouseId ?? null,
+            destWarehouseId: null,
+            userId: user.id,
+            reversesMovementId: null,
+            observation: auditObservation,
+          },
+        });
+      }
+
+      if (tx.purchase.updateMany) {
+        await tx.purchase.updateMany({
+          where: { replacedById: id },
+          data: { replacedById: null },
+        });
+      }
+
+      await tx.purchase.delete({ where: { id } });
+
+      return {
+        deletedPurchaseId: purchase.id,
+        wasAlreadyReverted: purchase.isReverted,
+        voucherLabel,
+        kardexMovement: {
+          id: kardexMovement.id,
+          movementNumber: kardexMovement.movementNumber,
+          type: kardexMovement.type,
+        },
+        storedPaths: (purchase.documents ?? []).map((d) => d.storedPath),
+      };
+    });
+
+    if (this.storageService && txResult.storedPaths.length > 0) {
+      await Promise.allSettled(
+        txResult.storedPaths.map((p) => this.storageService!.deleteFile(p)),
+      );
+    }
+
+    return {
+      deleted: true,
+      purchaseId: txResult.deletedPurchaseId,
+      wasAlreadyReverted: txResult.wasAlreadyReverted,
+      kardexMovement: txResult.kardexMovement,
+      message: `Compra ${txResult.voucherLabel} eliminada fisicamente. Trazabilidad registrada en Kardex (${txResult.kardexMovement.movementNumber}).`,
+    };
   }
 }

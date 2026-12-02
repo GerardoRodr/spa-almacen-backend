@@ -125,9 +125,10 @@ El sistema resuelve correcciones operativas sin destruir el historial contable m
   - Los campos monetarios de ambos resumenes (`totalSubtotalPEN`, `totalIgvPEN`, `totalAmountPEN`) son purgados recursivamente por `CostMaskingInterceptor` para el rol `WAREHOUSE_KEEPER`.
 - **Eliminacion Segura de Proveedores Duplicados (`DELETE /suppliers/:id`):**
   - Restringido a `ADMIN` y `MODERATOR`; exige `0` compras asociadas (`_count.purchases === 0`, retornando `400 Bad Request` en caso contrario) para ejecutar la eliminacion fisica del registro duplicado.
-- **Gestion de Adjuntos en Compras Existentes:**
+- **Gestion de Adjuntos y Eliminacion Fisica en Compras:**
   - `POST /purchases/:id/attachments`: Permite adjuntar nuevas fotografias (convertidas a WebP con Sharp) o PDFs a una compra existente (`isConfidential = true`). Autorizado para `ADMIN`, `MODERATOR`, y `WAREHOUSE_KEEPER` unicamente sobre compras de sus almacenes asignados.
   - `DELETE /purchases/:id/attachments/:attachmentId`: Eliminacion fisica en disco y logica en `DocumentAttachment`, validando pertenencia a la compra. Restringido exclusivamente al rol **`ADMIN`**.
+  - `DELETE /purchases/:id`: Eliminacion fisica de un comprobante de compra restringida exclusivamente al rol **`ADMIN`**, con motivo obligatorio (`deletionReason`, 5..500 caracteres) y trazabilidad append-only en Kardex mediante un movimiento `REVERSAL_EXIT`. Si la compra esta activa y posee bienes fisicos, valida stock libre suficiente, recalcula inversamente el CPP, marca como revertido el `PURCHASE_ENTRY` original y asienta `REVERSAL_EXIT` con sus items; si ya estaba anulada o contiene unicamente items `SERVICE`, asienta `REVERSAL_EXIT` de auditoria sin alterar `Stock`. Limpia referencias `replacedById`, elimina la compra en transaccion y purga archivos adjuntos del disco.
 - **Exclusion Automatica de Anulados en Operaciones y Analitica:**
   - Los listados operativos exponen `includeReverted` (por defecto `true` para auditoria historica; `false` oculta anulados).
   - Las consultas operativas activas y metricas de negocio excluyen automaticamente registros con `isReverted = true`:
@@ -380,6 +381,7 @@ Un almacen de obra (`PROJECT_SITE`) se liquida formalmente (`isActive = false`, 
 - **Facultades Exclusivas de `ADMIN` (bloqueadas para `MODERATOR` y `WAREHOUSE_KEEPER` con `403 Forbidden`):**
   - Administracion total de usuarios (`/api/v1/users`: listado, alta, edicion, cambio de roles y asignacion de sedes).
   - Eliminacion de adjuntos de compras (`DELETE /api/v1/purchases/:id/attachments/:attachmentId`).
+  - Eliminacion fisica de compras con trazabilidad append-only en Kardex (`DELETE /api/v1/purchases/:id`).
   - Edicion manual CRUD de la Matriz de Brechas (`POST`, `PUT`, `DELETE /api/v1/projects/:id/requirements`).
 
 ### 8.2. Rol `MODERATOR` (Moderador Operativo)
@@ -392,7 +394,7 @@ Un almacen de obra (`PROJECT_SITE`) se liquida formalmente (`isActive = false`, 
   - Aprobacion de ajustes de inventario fisico en Kardex, valorizacion de compras y descarga de documentos confidenciales.
 - **Restricciones Estrictas de `MODERATOR` (`403 Forbidden`):**
   - Aislamiento total del modulo de usuarios (`UsersController` en `/api/v1/users`).
-  - Sin acceso a operaciones destructivas/estructurales exclusivas de `ADMIN`: `DELETE /purchases/:id/attachments/:attachmentId` y CRUD manual de `/projects/:id/requirements`.
+  - Sin acceso a operaciones destructivas/estructurales exclusivas de `ADMIN`: `DELETE /purchases/:id`, `DELETE /purchases/:id/attachments/:attachmentId` y CRUD manual de `/projects/:id/requirements`.
 
 ### 8.3. Rol `WAREHOUSE_KEEPER` (Almacenero de Obra / Caseta)
 - Asignado a uno o mas almacenes mediante la tabla `UserWarehouse`. En la interfaz solo visualiza y opera los almacenes a los que tiene permiso activo.

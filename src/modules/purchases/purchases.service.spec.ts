@@ -16,11 +16,15 @@ import {
 import { PurchasesService } from './purchases.service.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { SequenceGeneratorService } from '../../common/services/sequence-generator.service.js';
+import { StorageService } from '../documents/storage.service.js';
 
 describe('PurchasesService', () => {
   let service: PurchasesService;
   let sequenceGenerator: {
     getNextCode: ReturnType<typeof vi.fn>;
+  };
+  let storageService: {
+    deleteFile: ReturnType<typeof vi.fn>;
   };
   let prisma: {
     userWarehouse: {
@@ -55,6 +59,8 @@ describe('PurchasesService', () => {
       aggregate?: ReturnType<typeof vi.fn>;
       create: ReturnType<typeof vi.fn>;
       update?: ReturnType<typeof vi.fn>;
+      updateMany?: ReturnType<typeof vi.fn>;
+      delete?: ReturnType<typeof vi.fn>;
     };
     $transaction: ReturnType<typeof vi.fn>;
   };
@@ -65,6 +71,10 @@ describe('PurchasesService', () => {
         const year = targetYear ?? 2026;
         return `${prefix}-${year}-00001`;
       }),
+    };
+
+    storageService = {
+      deleteFile: vi.fn().mockResolvedValue(undefined),
     };
 
     prisma = {
@@ -102,6 +112,8 @@ describe('PurchasesService', () => {
         }),
         create: vi.fn(),
         update: vi.fn(),
+        updateMany: vi.fn(),
+        delete: vi.fn(),
       },
       $transaction: vi.fn(),
     };
@@ -116,6 +128,10 @@ describe('PurchasesService', () => {
         {
           provide: SequenceGeneratorService,
           useValue: sequenceGenerator,
+        },
+        {
+          provide: StorageService,
+          useValue: storageService,
         },
       ],
     }).compile();
@@ -2529,6 +2545,333 @@ describe('PurchasesService', () => {
           }),
         }),
       );
+    });
+  });
+
+  describe('Eliminacion fisica de compras (Exclusivo ADMIN)', () => {
+    const activePurchase = {
+      id: 'purch-del-1',
+      supplierId: 'sup-1',
+      warehouseId: 'wh-central',
+      invoiceSeries: 'F001-00900',
+      voucherType: 'FACTURA',
+      totalAmountPEN: 1180,
+      isReverted: false,
+      createdAt: new Date('2026-10-15T10:00:00Z'),
+      supplier: {
+        id: 'sup-1',
+        businessName: 'ACEROS AREQUIPA S.A.',
+        taxId: '20100138112',
+      },
+      warehouse: { id: 'wh-central', name: 'Almacen Central' },
+      details: [
+        {
+          id: 'det-del-1',
+          itemId: 'item-cemento',
+          baseQty: 50,
+          unitCostBasePEN: 20,
+          item: {
+            id: 'item-cemento',
+            sku: 'MAT-CEM-001',
+            name: 'Cemento Portland',
+            type: ItemType.CONSUMABLE,
+          },
+        },
+      ],
+      documents: [
+        { id: 'doc-1', storedPath: 'purchases/2026/10/doc-1.pdf' },
+        { id: 'doc-2', storedPath: 'purchases/2026/10/doc-2.webp' },
+      ],
+    };
+
+    it('debe eliminar fisicamente una compra activa con bienes fisicos, revertir stock/CPP, marcar PURCHASE_ENTRY, emitir REVERSAL_EXIT y limpiar archivos', async () => {
+      const mockTx = {
+        purchase: {
+          findUnique: vi.fn().mockResolvedValue(activePurchase),
+          updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+          delete: vi.fn().mockResolvedValue({ id: 'purch-del-1' }),
+        },
+        stock: {
+          findUnique: vi.fn().mockResolvedValue({
+            id: 'st-1',
+            warehouseId: 'wh-central',
+            itemId: 'item-cemento',
+            physicalQty: 150,
+            reservedQty: 0,
+            loanedQty: 0,
+            averageCost: 23.3333,
+          }),
+          update: vi.fn().mockResolvedValue({}),
+        },
+        movement: {
+          findFirst: vi.fn().mockResolvedValue({ id: 'mov-entry-del-1' }),
+          update: vi.fn().mockResolvedValue({}),
+          create: vi.fn().mockResolvedValue({
+            id: 'mov-rev-del-1',
+            movementNumber: 'MOV-2026-00001',
+            type: MovementType.REVERSAL_EXIT,
+          }),
+        },
+      };
+      prisma.$transaction.mockImplementation(async (cb) => cb(mockTx));
+
+      const result = await service.deletePurchase(
+        'purch-del-1',
+        { deletionReason: 'Factura duplicada por error de digitacion' },
+        { id: 'admin-1', role: Role.ADMIN },
+      );
+
+      expect(result).toEqual({
+        deleted: true,
+        purchaseId: 'purch-del-1',
+        wasAlreadyReverted: false,
+        kardexMovement: {
+          id: 'mov-rev-del-1',
+          movementNumber: 'MOV-2026-00001',
+          type: MovementType.REVERSAL_EXIT,
+        },
+        message:
+          'Compra FACTURA F001-00900 eliminada fisicamente. Trazabilidad registrada en Kardex (MOV-2026-00001).',
+      });
+      expect(mockTx.stock.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            physicalQty: 100,
+            averageCost: 25,
+          }),
+        }),
+      );
+      expect(mockTx.movement.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'mov-entry-del-1' },
+          data: expect.objectContaining({
+            isReverted: true,
+            revertedById: 'admin-1',
+            reversalReason: expect.stringContaining('[ELIMINACION FISICA DE COMPRA]'),
+          }),
+        }),
+      );
+      expect(mockTx.movement.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            type: MovementType.REVERSAL_EXIT,
+            originWarehouseId: 'wh-central',
+            reversesMovementId: 'mov-entry-del-1',
+            observation: expect.stringContaining('[ELIMINACION FISICA DE COMPRA]'),
+            items: {
+              create: [
+                {
+                  itemId: 'item-cemento',
+                  quantity: 50,
+                  unitCostSnapshot: 20,
+                  totalCostSnapshot: 1000,
+                },
+              ],
+            },
+          }),
+        }),
+      );
+      expect(mockTx.purchase.updateMany).toHaveBeenCalledWith({
+        where: { replacedById: 'purch-del-1' },
+        data: { replacedById: null },
+      });
+      expect(mockTx.purchase.delete).toHaveBeenCalledWith({
+        where: { id: 'purch-del-1' },
+      });
+      expect(storageService.deleteFile).toHaveBeenCalledTimes(2);
+      expect(storageService.deleteFile).toHaveBeenCalledWith('purchases/2026/10/doc-1.pdf');
+      expect(storageService.deleteFile).toHaveBeenCalledWith('purchases/2026/10/doc-2.webp');
+    });
+
+    it('debe lanzar BadRequestException si una compra activa tiene stock libre insuficiente sin eliminar ni generar movimiento', async () => {
+      const mockTx = {
+        purchase: {
+          findUnique: vi.fn().mockResolvedValue(activePurchase),
+          updateMany: vi.fn(),
+          delete: vi.fn(),
+        },
+        stock: {
+          findUnique: vi.fn().mockResolvedValue({
+            id: 'st-1',
+            physicalQty: 40,
+            reservedQty: 10,
+            loanedQty: 0,
+            averageCost: 20,
+          }),
+          update: vi.fn(),
+        },
+        movement: {
+          create: vi.fn(),
+        },
+      };
+      prisma.$transaction.mockImplementation(async (cb) => cb(mockTx));
+
+      await expect(
+        service.deletePurchase(
+          'purch-del-1',
+          { deletionReason: 'Intento de eliminacion con stock comprometido' },
+          { id: 'admin-1', role: Role.ADMIN },
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(mockTx.purchase.delete).not.toHaveBeenCalled();
+      expect(mockTx.movement.create).not.toHaveBeenCalled();
+      expect(storageService.deleteFile).not.toHaveBeenCalled();
+    });
+
+    it('debe eliminar fisicamente una compra ya anulada sin tocar Stock y emitiendo REVERSAL_EXIT de auditoria sin items', async () => {
+      const revertedPurchase = {
+        ...activePurchase,
+        id: 'purch-del-rev',
+        isReverted: true,
+      };
+      const mockTx = {
+        purchase: {
+          findUnique: vi.fn().mockResolvedValue(revertedPurchase),
+          updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+          delete: vi.fn().mockResolvedValue({ id: 'purch-del-rev' }),
+        },
+        stock: {
+          update: vi.fn(),
+        },
+        movement: {
+          update: vi.fn(),
+          create: vi.fn().mockResolvedValue({
+            id: 'mov-audit-rev-1',
+            movementNumber: 'MOV-2026-00001',
+            type: MovementType.REVERSAL_EXIT,
+          }),
+        },
+      };
+      prisma.$transaction.mockImplementation(async (cb) => cb(mockTx));
+
+      const result = await service.deletePurchase(
+        'purch-del-rev',
+        { deletionReason: 'Depuracion de compra previamente anulada' },
+        { id: 'admin-1', role: Role.ADMIN },
+      );
+
+      expect(result.deleted).toBe(true);
+      expect(result.wasAlreadyReverted).toBe(true);
+      expect(mockTx.stock.update).not.toHaveBeenCalled();
+      expect(mockTx.movement.update).not.toHaveBeenCalled();
+      expect(mockTx.movement.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          type: MovementType.REVERSAL_EXIT,
+          originWarehouseId: 'wh-central',
+          destWarehouseId: null,
+          userId: 'admin-1',
+          reversesMovementId: null,
+          observation: expect.stringContaining('(Compra previamente anulada)'),
+        }),
+      });
+      const createArg = mockTx.movement.create.mock.calls[0][0];
+      expect(createArg.data.items).toBeUndefined();
+      expect(mockTx.purchase.updateMany).toHaveBeenCalledWith({
+        where: { replacedById: 'purch-del-rev' },
+        data: { replacedById: null },
+      });
+      expect(mockTx.purchase.delete).toHaveBeenCalledWith({
+        where: { id: 'purch-del-rev' },
+      });
+      expect(storageService.deleteFile).toHaveBeenCalledTimes(2);
+    });
+
+    it('debe eliminar fisicamente una compra solo SERVICE sin tocar Stock y emitiendo REVERSAL_EXIT de auditoria sin items', async () => {
+      const servicePurchase = {
+        ...activePurchase,
+        id: 'purch-del-srv',
+        documents: [],
+        details: [
+          {
+            id: 'det-srv-1',
+            itemId: 'item-srv',
+            baseQty: 1,
+            unitCostBasePEN: 500,
+            item: {
+              id: 'item-srv',
+              sku: 'SER-0001',
+              name: 'Flete de transporte',
+              type: ItemType.SERVICE,
+            },
+          },
+        ],
+      };
+      const mockTx = {
+        purchase: {
+          findUnique: vi.fn().mockResolvedValue(servicePurchase),
+          updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+          delete: vi.fn().mockResolvedValue({ id: 'purch-del-srv' }),
+        },
+        stock: {
+          update: vi.fn(),
+        },
+        movement: {
+          create: vi.fn().mockResolvedValue({
+            id: 'mov-audit-srv-1',
+            movementNumber: 'MOV-2026-00001',
+            type: MovementType.REVERSAL_EXIT,
+          }),
+        },
+      };
+      prisma.$transaction.mockImplementation(async (cb) => cb(mockTx));
+
+      const result = await service.deletePurchase(
+        'purch-del-srv',
+        { deletionReason: 'Servicio facturado por error' },
+        { id: 'admin-1', role: Role.ADMIN },
+      );
+
+      expect(result.deleted).toBe(true);
+      expect(mockTx.stock.update).not.toHaveBeenCalled();
+      expect(mockTx.movement.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          type: MovementType.REVERSAL_EXIT,
+          reversesMovementId: null,
+        }),
+      });
+      const createArg = mockTx.movement.create.mock.calls[0][0];
+      expect(createArg.data.items).toBeUndefined();
+      expect(mockTx.purchase.delete).toHaveBeenCalledWith({
+        where: { id: 'purch-del-srv' },
+      });
+    });
+
+    it('debe lanzar ForbiddenException si el rol es MODERATOR o WAREHOUSE_KEEPER', async () => {
+      await expect(
+        service.deletePurchase(
+          'purch-del-1',
+          { deletionReason: 'Intento no autorizado' },
+          { id: 'mod-1', role: Role.MODERATOR },
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      await expect(
+        service.deletePurchase(
+          'purch-del-1',
+          { deletionReason: 'Intento no autorizado' },
+          { id: 'keeper-1', role: Role.WAREHOUSE_KEEPER },
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('debe lanzar NotFoundException si la compra no existe', async () => {
+      const mockTx = {
+        purchase: {
+          findUnique: vi.fn().mockResolvedValue(null),
+        },
+      };
+      prisma.$transaction.mockImplementation(async (cb) => cb(mockTx));
+
+      await expect(
+        service.deletePurchase(
+          'purch-inexistente',
+          { deletionReason: 'Compra inexistente' },
+          { id: 'admin-1', role: Role.ADMIN },
+        ),
+      ).rejects.toThrow(NotFoundException);
     });
   });
 });
