@@ -4,7 +4,15 @@ import {
   ConflictException,
   BadRequestException,
 } from '@nestjs/common';
-import { ItemType, MeterType, MovementType, Prisma, Role } from '@prisma/client';
+import {
+  ItemType,
+  MeterType,
+  MovementType,
+  Prisma,
+  ProjectStatus,
+  Role,
+  TransferStatus,
+} from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { SequenceGeneratorService } from '../../common/services/sequence-generator.service.js';
 import { CreateItemDto } from './dto/create-item.dto.js';
@@ -15,6 +23,36 @@ import { UpdateItemAliasDto } from './dto/update-item-alias.dto.js';
 import { ItemAliasFilterDto } from './dto/item-alias-filter.dto.js';
 import { CreateItemCategoryDto } from './dto/create-item-category.dto.js';
 import { UpdateItemCategoryDto } from './dto/update-item-category.dto.js';
+
+export interface ItemActiveUsage {
+  totalPhysicalQty: number;
+  totalReservedQty: number;
+  totalLoanedQty: number;
+  openCustodiesCount: number;
+  inTransitTransfersCount: number;
+  openMachineryShiftsCount: number;
+  activeProjectRequirementsCount: number;
+  aliasesCount: number;
+}
+
+export interface ItemHistoryUsage {
+  purchaseDetailsCount: number;
+  movementItemsCount: number;
+  transferItemsCount: number;
+  projectRequirementsCount: number;
+  toolCustodiesCount: number;
+  machineryShiftLogsCount: number;
+}
+
+export interface ItemUsageSummary {
+  activeUsage: ItemActiveUsage;
+  historyUsage: ItemHistoryUsage;
+  hasActiveUsage: boolean;
+  hasHistory: boolean;
+  canDelete: boolean;
+  canDeactivate: boolean;
+  activeUsageReasons: string[];
+}
 
 @Injectable()
 export class ItemsService {
@@ -312,6 +350,177 @@ export class ItemsService {
     });
   }
 
+  // Evaluar uso vigente e historial operativo/contable del insumo
+  private async evaluateItemUsage(
+    id: string,
+    db: PrismaService | Prisma.TransactionClient,
+    stocks: Array<{
+      physicalQty?: unknown;
+      reservedQty?: unknown;
+      loanedQty?: unknown;
+    }> = [],
+  ): Promise<ItemUsageSummary> {
+    const totalPhysicalQty = stocks.reduce(
+      (acc, s) => acc + Number(s.physicalQty ?? 0),
+      0,
+    );
+    const totalReservedQty = stocks.reduce(
+      (acc, s) => acc + Number(s.reservedQty ?? 0),
+      0,
+    );
+    const totalLoanedQty = stocks.reduce(
+      (acc, s) => acc + Number(s.loanedQty ?? 0),
+      0,
+    );
+
+    const [
+      openCustodiesRaw,
+      inTransitTransfersRaw,
+      openMachineryShiftsRaw,
+      activeProjectRequirementsRaw,
+      aliasesRaw,
+      purchaseDetailsRaw,
+      movementItemsRaw,
+      transferItemsRaw,
+      projectRequirementsRaw,
+      toolCustodiesRaw,
+      machineryShiftLogsRaw,
+    ] = await Promise.all([
+      db.toolCustody?.count
+        ? db.toolCustody.count({
+            where: { itemId: id, returnDate: null, isReverted: false },
+          })
+        : Promise.resolve(0),
+      db.transferItem?.count
+        ? db.transferItem.count({
+            where: {
+              itemId: id,
+              transfer: {
+                status: { in: [TransferStatus.PENDING, TransferStatus.IN_TRANSIT] },
+              },
+            },
+          })
+        : Promise.resolve(0),
+      db.machineryShiftLog?.count
+        ? db.machineryShiftLog.count({
+            where: { itemId: id, endDateTime: null, isReverted: false },
+          })
+        : Promise.resolve(0),
+      db.projectRequirement?.count
+        ? db.projectRequirement.count({
+            where: {
+              itemId: id,
+              project: {
+                status: { in: [ProjectStatus.PLANNING, ProjectStatus.ACTIVE] },
+              },
+            },
+          })
+        : Promise.resolve(0),
+      db.itemAlias?.count
+        ? db.itemAlias.count({ where: { itemId: id } })
+        : Promise.resolve(0),
+      db.purchaseDetail?.count
+        ? db.purchaseDetail.count({ where: { itemId: id } })
+        : Promise.resolve(0),
+      db.movementItem?.count
+        ? db.movementItem.count({ where: { itemId: id } })
+        : Promise.resolve(0),
+      db.transferItem?.count
+        ? db.transferItem.count({ where: { itemId: id } })
+        : Promise.resolve(0),
+      db.projectRequirement?.count
+        ? db.projectRequirement.count({ where: { itemId: id } })
+        : Promise.resolve(0),
+      db.toolCustody?.count
+        ? db.toolCustody.count({ where: { itemId: id } })
+        : Promise.resolve(0),
+      db.machineryShiftLog?.count
+        ? db.machineryShiftLog.count({ where: { itemId: id } })
+        : Promise.resolve(0),
+    ]);
+
+    const openCustodiesCount = Number(openCustodiesRaw ?? 0);
+    const inTransitTransfersCount = Number(inTransitTransfersRaw ?? 0);
+    const openMachineryShiftsCount = Number(openMachineryShiftsRaw ?? 0);
+    const activeProjectRequirementsCount = Number(activeProjectRequirementsRaw ?? 0);
+    const aliasesCount = Number(aliasesRaw ?? 0);
+
+    const purchaseDetailsCount = Number(purchaseDetailsRaw ?? 0);
+    const movementItemsCount = Number(movementItemsRaw ?? 0);
+    const transferItemsCount = Number(transferItemsRaw ?? 0);
+    const projectRequirementsCount = Number(projectRequirementsRaw ?? 0);
+    const toolCustodiesCount = Number(toolCustodiesRaw ?? 0);
+    const machineryShiftLogsCount = Number(machineryShiftLogsRaw ?? 0);
+
+    const activeUsageReasons: string[] = [];
+    if (totalPhysicalQty > 0) {
+      activeUsageReasons.push(`stock fisico (${totalPhysicalQty})`);
+    }
+    if (totalReservedQty > 0) {
+      activeUsageReasons.push(`stock reservado (${totalReservedQty})`);
+    }
+    if (totalLoanedQty > 0) {
+      activeUsageReasons.push(`stock prestado (${totalLoanedQty})`);
+    }
+    if (openCustodiesCount > 0) {
+      activeUsageReasons.push(`prestamos en custodia activos (${openCustodiesCount})`);
+    }
+    if (inTransitTransfersCount > 0) {
+      activeUsageReasons.push(
+        `transferencias pendientes o en transito (${inTransitTransfersCount})`,
+      );
+    }
+    if (openMachineryShiftsCount > 0) {
+      activeUsageReasons.push(
+        `jornadas de maquinaria abiertas (${openMachineryShiftsCount})`,
+      );
+    }
+    if (activeProjectRequirementsCount > 0) {
+      activeUsageReasons.push(
+        `requerimientos en proyectos activos o en planificacion (${activeProjectRequirementsCount})`,
+      );
+    }
+    if (aliasesCount > 0) {
+      activeUsageReasons.push(`equivalencias S10 vinculadas (${aliasesCount})`);
+    }
+
+    const hasActiveUsage = activeUsageReasons.length > 0;
+    const hasHistory =
+      purchaseDetailsCount +
+        movementItemsCount +
+        transferItemsCount +
+        projectRequirementsCount +
+        toolCustodiesCount +
+        machineryShiftLogsCount >
+      0;
+
+    return {
+      activeUsage: {
+        totalPhysicalQty,
+        totalReservedQty,
+        totalLoanedQty,
+        openCustodiesCount,
+        inTransitTransfersCount,
+        openMachineryShiftsCount,
+        activeProjectRequirementsCount,
+        aliasesCount,
+      },
+      historyUsage: {
+        purchaseDetailsCount,
+        movementItemsCount,
+        transferItemsCount,
+        projectRequirementsCount,
+        toolCustodiesCount,
+        machineryShiftLogsCount,
+      },
+      hasActiveUsage,
+      hasHistory,
+      canDelete: !hasActiveUsage && !hasHistory,
+      canDeactivate: !hasActiveUsage,
+      activeUsageReasons,
+    };
+  }
+
   // Obtener detalle del item con consolidado de stock corporativo y alias S10
   async findOne(id: string) {
     const item = await this.prisma.item.findUnique({
@@ -341,37 +550,22 @@ export class ItemsService {
       throw new NotFoundException('Item no encontrado en el catalogo maestro');
     }
 
-    // Calcular consolidado de existencias en toda la empresa
     const stocks = item.stocks ?? [];
-    const totalPhysicalQty = stocks.reduce(
-      (acc, s) => acc + Number(s.physicalQty),
-      0,
-    );
-    const totalReservedQty = stocks.reduce(
-      (acc, s) => acc + Number(s.reservedQty),
-      0,
-    );
-    const totalLoanedQty = stocks.reduce(
-      (acc, s) => acc + Number(s.loanedQty),
-      0,
-    );
 
-    // Calcular metricas de transacciones para control de doble confirmacion
-    const [stocksWithQtyCount, movementItemsCount, purchaseDetailsCount, transferItemsCount] =
-      await Promise.all([
-        this.prisma.stock.count({
-          where: { itemId: id, physicalQty: { gt: 0 } },
-        }),
-        this.prisma.movementItem.count({
-          where: { itemId: id },
-        }),
-        this.prisma.purchaseDetail.count({
-          where: { itemId: id },
-        }),
-        this.prisma.transferItem.count({
-          where: { itemId: id },
-        }),
-      ]);
+    // Calcular metricas de uso vigente, historial y transacciones para control de doble confirmacion
+    const [stocksWithQtyCountRaw, usageSummary] = await Promise.all([
+      this.prisma.stock.count({
+        where: { itemId: id, physicalQty: { gt: 0 } },
+      }),
+      this.evaluateItemUsage(id, this.prisma, stocks),
+    ]);
+
+    const stocksWithQtyCount = Number(stocksWithQtyCountRaw ?? 0);
+    const {
+      movementItemsCount,
+      purchaseDetailsCount,
+      transferItemsCount,
+    } = usageSummary.historyUsage;
 
     const hasTransactions =
       stocksWithQtyCount > 0 ||
@@ -382,9 +576,9 @@ export class ItemsService {
     return {
       ...item,
       totals: {
-        totalPhysicalQty,
-        totalReservedQty,
-        totalLoanedQty,
+        totalPhysicalQty: usageSummary.activeUsage.totalPhysicalQty,
+        totalReservedQty: usageSummary.activeUsage.totalReservedQty,
+        totalLoanedQty: usageSummary.activeUsage.totalLoanedQty,
         netAvailableCentralQty: stocks
           .filter((s) => s.warehouse?.type === 'CENTRAL')
           .reduce(
@@ -399,12 +593,23 @@ export class ItemsService {
         purchaseDetailsCount,
         transferItemsCount,
       },
+      usageSummary,
     };
   }
 
   // Actualizar datos maestros del item
   async update(id: string, dto: UpdateItemDto) {
     const currentItem = await this.findOne(id);
+
+    if (
+      dto.isActive === false &&
+      currentItem.isActive !== false &&
+      currentItem.usageSummary.hasActiveUsage
+    ) {
+      throw new BadRequestException(
+        `No se puede desactivar el insumo "${currentItem.name}" porque mantiene uso vigente: ${currentItem.usageSummary.activeUsageReasons.join(', ')}.`,
+      );
+    }
 
     if (dto.categoryId) {
       const category = await this.prisma.itemCategory.findUnique({
@@ -480,6 +685,7 @@ export class ItemsService {
         trackLot: dto.trackLot,
         trackExpiration: dto.trackExpiration,
         categoryId: dto.categoryId !== undefined ? dto.categoryId : undefined,
+        isActive: dto.isActive,
       },
       include: {
         category: true,
@@ -487,92 +693,62 @@ export class ItemsService {
     });
   }
 
-  // Eliminar fisicamente o desactivar logicamente un item del catalogo (ADMIN y MODERATOR, stock = 0)
+  // Eliminar fisicamente o desactivar logicamente un item del catalogo (ADMIN y MODERATOR)
   async remove(id: string) {
-    const item = await this.prisma.item.findUnique({
-      where: { id },
-      include: {
-        stocks: {
-          select: {
-            physicalQty: true,
-            reservedQty: true,
+    return this.prisma.$transaction(async (tx) => {
+      const item = await tx.item.findUnique({
+        where: { id },
+        include: {
+          stocks: {
+            select: {
+              physicalQty: true,
+              reservedQty: true,
+              loanedQty: true,
+            },
           },
         },
-      },
-    });
+      });
 
-    if (!item) {
-      throw new NotFoundException('Item no encontrado en el catalogo maestro');
-    }
+      if (!item) {
+        throw new NotFoundException('Item no encontrado en el catalogo maestro');
+      }
 
-    const totalPhysicalQty = item.stocks.reduce(
-      (acc, s) => acc + Number(s.physicalQty),
-      0,
-    );
-    const totalReservedQty = item.stocks.reduce(
-      (acc, s) => acc + Number(s.reservedQty),
-      0,
-    );
+      const usage = await this.evaluateItemUsage(id, tx, item.stocks);
 
-    const openCustodiesCount = await this.prisma.toolCustody.count({
-      where: {
-        itemId: id,
-        returnDate: null,
-        isReverted: false,
-      },
-    });
+      if (usage.hasActiveUsage) {
+        throw new BadRequestException(
+          `No se puede eliminar el insumo "${item.name}" porque mantiene uso vigente: ${usage.activeUsageReasons.join(', ')}.`,
+        );
+      }
 
-    if (totalPhysicalQty > 0 || totalReservedQty > 0 || openCustodiesCount > 0) {
-      throw new BadRequestException(
-        `No se puede eliminar el insumo "${item.name}" porque mantiene stock fisico (${totalPhysicalQty}), stock reservado (${totalReservedQty}) o prestamos en custodia activos (${openCustodiesCount}). Primero debe liquidarse o consumirse su stock.`,
-      );
-    }
+      if (!usage.hasHistory) {
+        await tx.item.delete({
+          where: { id },
+        });
 
-    const [
-      purchaseCount,
-      movementCount,
-      transferCount,
-      requirementCount,
-      custodyCount,
-      machineryCount,
-    ] = await Promise.all([
-      this.prisma.purchaseDetail.count({ where: { itemId: id } }),
-      this.prisma.movementItem.count({ where: { itemId: id } }),
-      this.prisma.transferItem.count({ where: { itemId: id } }),
-      this.prisma.projectRequirement.count({ where: { itemId: id } }),
-      this.prisma.toolCustody.count({ where: { itemId: id } }),
-      this.prisma.machineryShiftLog.count({ where: { itemId: id } }),
-    ]);
+        return {
+          action: 'DELETED',
+          message: 'Insumo eliminado permanentemente del catalogo maestro.',
+        };
+      }
 
-    const totalHistoryCount =
-      purchaseCount +
-      movementCount +
-      transferCount +
-      requirementCount +
-      custodyCount +
-      machineryCount;
+      if (item.isActive === false) {
+        throw new BadRequestException(
+          `El insumo "${item.name}" ya se encuentra desactivado y conserva historial operativo, por lo que no puede eliminarse fisicamente.`,
+        );
+      }
 
-    if (totalHistoryCount === 0) {
-      await this.prisma.item.delete({
+      await tx.item.update({
         where: { id },
+        data: { isActive: false },
       });
 
       return {
-        action: 'DELETED',
-        message: 'Insumo eliminado permanentemente del catalogo maestro.',
+        action: 'DEACTIVATED',
+        message:
+          'El insumo posee historial cerrado. Se ha desactivado logicamente para preservar la integridad del Kardex.',
       };
-    }
-
-    await this.prisma.item.update({
-      where: { id },
-      data: { isActive: false },
     });
-
-    return {
-      action: 'DEACTIVATED',
-      message:
-        'El insumo posee historial contable o logistico. Se ha desactivado logicamente para preservar la integridad del Kardex.',
-    };
   }
 
   // Calcular resumen global de alias y lista de insumos con multiples alias

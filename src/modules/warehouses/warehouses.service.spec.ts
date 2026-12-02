@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ConflictException } from '@nestjs/common';
-import { Role, WarehouseType } from '@prisma/client';
+import { ItemType, Role, WarehouseType } from '@prisma/client';
 import { WarehousesService } from './warehouses.service.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 
@@ -77,7 +77,7 @@ describe('WarehousesService', () => {
 
   it('debe calcular alertas de stock critico correctamente', async () => {
     vi.spyOn(prisma.warehouse, 'findUnique').mockResolvedValue({ id: 'wh-1' } as any);
-    vi.spyOn(prisma.stock, 'findMany').mockResolvedValue([
+    const findManySpy = vi.spyOn(prisma.stock, 'findMany').mockResolvedValue([
       {
         id: 's-1',
         warehouseId: 'wh-1',
@@ -110,6 +110,18 @@ describe('WarehousesService', () => {
 
     const alerts = await service.getAlerts('wh-1');
 
+    expect(findManySpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          warehouseId: 'wh-1',
+          item: {
+            isActive: true,
+            type: { not: ItemType.SERVICE },
+            minStockAlert: { gt: 0 },
+          },
+        },
+      }),
+    );
     expect(alerts.length).toBe(1);
     expect(alerts[0].sku).toBe('CEM-01');
     expect(alerts[0].deficitQty).toBe(5);

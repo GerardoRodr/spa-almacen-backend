@@ -146,8 +146,17 @@ export class ItemsController {
   @Put(':id')
   @UseGuards(RolesGuard)
   @Roles(Role.ADMIN, Role.MODERATOR)
-  @ApiOperation({ summary: 'Actualizar informacion maestra de un item' })
+  @ApiOperation({
+    summary:
+      'Actualizar informacion maestra de un item (incluye activacion o desactivacion logica via isActive)',
+  })
   @ApiResponse({ status: 200, description: 'Item actualizado exitosamente' })
+  @ApiResponse({
+    status: 400,
+    description:
+      'Error de validacion, unidad inactiva, doble confirmacion requerida o intento de desactivar con uso vigente',
+  })
+  @ApiResponse({ status: 404, description: 'Item no encontrado' })
   update(@Param('id') id: string, @Body() dto: UpdateItemDto) {
     return this.itemsService.update(id, dto);
   }
@@ -156,10 +165,18 @@ export class ItemsController {
   @UseGuards(RolesGuard)
   @Roles(Role.ADMIN, Role.MODERATOR)
   @ApiOperation({
-    summary: 'Eliminar fisicamente o desactivar logicamente un item del catalogo (ADMIN y MODERATOR, stock = 0)',
+    summary:
+      'Eliminar fisicamente o desactivar logicamente un item del catalogo (ADMIN y MODERATOR; bloqueado si mantiene uso vigente)',
   })
-  @ApiResponse({ status: 200, description: 'Item eliminado o desactivado exitosamente' })
-  @ApiResponse({ status: 400, description: 'El item posee stock fisico, reservado o custodias activas' })
+  @ApiResponse({
+    status: 200,
+    description: 'Item eliminado fisicamente (sin historial) o desactivado logicamente (con historial cerrado)',
+  })
+  @ApiResponse({
+    status: 400,
+    description:
+      'El item mantiene uso vigente (stock, custodias, transferencias, jornadas, proyectos activos o alias) o ya se encuentra desactivado con historial',
+  })
   @ApiResponse({ status: 404, description: 'Item no encontrado' })
   remove(@Param('id') id: string) {
     return this.itemsService.remove(id);

@@ -419,6 +419,7 @@ export class ProjectsService {
     // Cargar diccionarios de homologacion y catalogo maestro
     const [aliases, items] = await Promise.all([
       this.prisma.itemAlias.findMany({
+        where: { item: { isActive: true } },
         include: { item: true },
       }),
       this.prisma.item.findMany({

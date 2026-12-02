@@ -56,16 +56,26 @@ Este documento constituye la **Fuente Unica de Verdad (Single Source of Truth - 
   4. Reemplazo atomico de compra (`POST /purchases/:id/replace`).
 - Ambos campos se exponen ademas en el Cuadro Comparativo de Precios (`GET /purchases/price-comparison`) para auditoria historica de lotes y vencimientos.
 
-### 1.7. Eliminacion Segura de Items (`DELETE /items/:id`)
-- Operacion habilitada para los roles **`ADMIN`** y **`MODERATOR`** (`WAREHOUSE_KEEPER` recibe `403 Forbidden`).
-- **Precondiciones Obligatorias de Inventario Cero (Error `400 Bad Request` si se incumplen):**
+### 1.7. Eliminacion Segura y Ciclo de Activacion de Items (`DELETE /items/:id` y `PUT /items/:id`)
+- Operaciones habilitadas para los roles **`ADMIN`** y **`MODERATOR`** (`WAREHOUSE_KEEPER` recibe `403 Forbidden`).
+- **Precondiciones Integrales de Cero Uso Vigente (`usageSummary.hasActiveUsage === false`, Error `400 Bad Request` si se incumplen):**
   1. Stock fisico consolidado en todos los almacenes igual a cero ($\sum \text{Stock.physicalQty} = 0$).
   2. Stock reservado consolidado en todos los almacenes igual a cero ($\sum \text{Stock.reservedQty} = 0$).
-  3. Cero vales de custodia abiertos y vigentes (`ToolCustody` con `returnDate == null` e `isReverted = false`).
-- **Regla de Borrado Fisico vs. Borrado Logico (`isActive`):**
-  El sistema evalua el conteo de historial transaccional en `PurchaseDetail`, `MovementItem`, `TransferItem`, `ProjectRequirement`, `ToolCustody` y `MachineryShiftLog`:
-  - **Sin historial (`totalHistoryCount === 0`):** Se ejecuta **eliminacion fisica permanente** (`prisma.item.delete`), retornando `{ action: 'DELETED' }`.
-  - **Con historial (`totalHistoryCount > 0`):** Se ejecuta **desactivacion logica** marcando `Item.isActive = false`, retornando `{ action: 'DEACTIVATED' }` para preservar intacta la integridad referencial del Kardex, compras, transferencias y proyectos historicos.
+  3. Stock prestado consolidado en todos los almacenes igual a cero ($\sum \text{Stock.loanedQty} = 0$).
+  4. Cero vales de custodia abiertos y vigentes (`ToolCustody` con `returnDate == null` e `isReverted = false`).
+  5. Cero transferencias pendientes o en transito (`TransferItem` con `transfer.status` en `PENDING` o `IN_TRANSIT`).
+  6. Cero jornadas de maquinaria abiertas (`MachineryShiftLog` con `endDateTime == null` e `isReverted = false`).
+  7. Cero requerimientos en proyectos vigentes (`ProjectRequirement` con `project.status` en `PLANNING` o `ACTIVE`).
+  8. Cero equivalencias S10 vinculadas (`ItemAlias` asociados al `itemId`).
+- **Regla de Borrado Fisico vs. Borrado Logico (`DELETE /items/:id` en transaccion atomica):**
+  Tras validar que no existe uso vigente (`!hasActiveUsage`), el sistema evalua el conteo de historial transaccional en `PurchaseDetail`, `MovementItem`, `TransferItem`, `ProjectRequirement`, `ToolCustody` y `MachineryShiftLog`:
+  - **Sin historial (`!hasHistory`):** Se ejecuta **eliminacion fisica permanente** (`prisma.item.delete`), retornando `{ action: 'DELETED' }`.
+  - **Con historial cerrado (`hasHistory`):**
+    - Si el insumo ya se encuentra inactivo (`isActive === false`), se rechaza con `400 Bad Request` para evitar la eliminacion fisica de un registro con historial operativo.
+    - Si esta activo, se ejecuta **desactivacion logica** marcando `Item.isActive = false`, retornando `{ action: 'DEACTIVATED' }` para preservar intacta la integridad referencial del Kardex, compras, transferencias y proyectos historicos.
+- **Activacion y Desactivacion Explicita via `PUT /items/:id` (`isActive`):**
+  - Enviar `isActive: false` sobre un insumo activo exige `hasActiveUsage === false` (de lo contrario retorna `400 Bad Request` detallando los motivos de uso vigente).
+  - Enviar `isActive: true` reactiva operativamente el insumo en el catalogo maestro.
 - **Restricciones sobre Items Inactivos (`isActive = false`):**
   - Se excluyen por defecto de `GET /items` (solo visibles con `includeInactive=true`), alertas de perecibles (`GET /items/perishable-alerts`) y metricas/graficos de Dashboard.
   - Se bloquea su uso en nuevas compras (`POST /purchases`, `POST /purchases/:id/replace`), nuevos o actualizados alias S10 (`POST /items/aliases`, `PUT /items/aliases/:id`) y altas/reasignaciones de requerimientos en proyectos (`POST/PUT /projects/:id/requirements`).

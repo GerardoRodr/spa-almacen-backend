@@ -104,4 +104,13 @@ export class UpdateItemDto {
   @IsOptional()
   @IsBoolean({ message: 'confirmUnitChange debe ser un valor booleano' })
   confirmUnitChange?: boolean;
+
+  @ApiPropertyOptional({
+    example: true,
+    description:
+      'Habilitacion operativa del insumo en el catalogo (true para reactivar, false para desactivar logicamente si no tiene uso vigente)',
+  })
+  @IsOptional()
+  @IsBoolean({ message: 'isActive debe ser un valor booleano' })
+  isActive?: boolean;
 }

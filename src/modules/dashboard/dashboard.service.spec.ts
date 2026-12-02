@@ -184,7 +184,7 @@ describe('DashboardService', () => {
 
   describe('getUrgentReplenishments', () => {
     it('debe listar insumos con deficit respecto al umbral minimo', async () => {
-      vi.spyOn(prisma.stock, 'findMany').mockResolvedValue([
+      const findManySpy = vi.spyOn(prisma.stock, 'findMany').mockResolvedValue([
         {
           id: 'stock-1',
           warehouseId: 'wh-1',
@@ -204,6 +204,14 @@ describe('DashboardService', () => {
 
       const result = await service.getUrgentReplenishments('wh-1');
 
+      expect(findManySpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            warehouseId: 'wh-1',
+            item: { isActive: true, type: { not: ItemType.SERVICE } },
+          },
+        }),
+      );
       expect(result.length).toBe(1);
       expect(result[0].sku).toBe('CLA-01');
       expect(result[0].deficitQty).toBe(7); // 10 - 3 = 7

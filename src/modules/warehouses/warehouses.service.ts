@@ -4,7 +4,7 @@ import {
   ConflictException,
   BadRequestException,
 } from '@nestjs/common';
-import { Role, WarehouseType } from '@prisma/client';
+import { ItemType, Role, WarehouseType } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { CreateWarehouseDto } from './dto/create-warehouse.dto.js';
 import { UpdateWarehouseDto } from './dto/update-warehouse.dto.js';
@@ -224,6 +224,8 @@ export class WarehousesService {
       where: {
         warehouseId,
         item: {
+          isActive: true,
+          type: { not: ItemType.SERVICE },
           minStockAlert: { gt: 0 },
         },
       },

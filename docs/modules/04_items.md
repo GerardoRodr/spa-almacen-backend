@@ -392,6 +392,37 @@ Obtiene la ficha del item junto con el desglose de existencias por almacen, calc
     "movementItemsCount": 8,
     "purchaseDetailsCount": 3,
     "transferItemsCount": 1
+  },
+  "usageSummary": {
+    "activeUsage": {
+      "totalPhysicalQty": 12,
+      "totalReservedQty": 2,
+      "totalLoanedQty": 4,
+      "openCustodiesCount": 4,
+      "inTransitTransfersCount": 0,
+      "openMachineryShiftsCount": 0,
+      "activeProjectRequirementsCount": 1,
+      "aliasesCount": 0
+    },
+    "historyUsage": {
+      "purchaseDetailsCount": 3,
+      "movementItemsCount": 8,
+      "transferItemsCount": 1,
+      "projectRequirementsCount": 1,
+      "toolCustodiesCount": 4,
+      "machineryShiftLogsCount": 0
+    },
+    "hasActiveUsage": true,
+    "hasHistory": true,
+    "canDelete": false,
+    "canDeactivate": false,
+    "activeUsageReasons": [
+      "stock fisico (12)",
+      "stock reservado (2)",
+      "stock prestado (4)",
+      "prestamos en custodia activos (4)",
+      "requerimientos en proyectos activos o en planificacion (1)"
+    ]
   }
 }
 ```
@@ -425,6 +456,37 @@ Obtiene la ficha del item junto con el desglose de existencias por almacen, calc
     "movementItemsCount": 8,
     "purchaseDetailsCount": 3,
     "transferItemsCount": 1
+  },
+  "usageSummary": {
+    "activeUsage": {
+      "totalPhysicalQty": 12,
+      "totalReservedQty": 2,
+      "totalLoanedQty": 4,
+      "openCustodiesCount": 4,
+      "inTransitTransfersCount": 0,
+      "openMachineryShiftsCount": 0,
+      "activeProjectRequirementsCount": 1,
+      "aliasesCount": 0
+    },
+    "historyUsage": {
+      "purchaseDetailsCount": 3,
+      "movementItemsCount": 8,
+      "transferItemsCount": 1,
+      "projectRequirementsCount": 1,
+      "toolCustodiesCount": 4,
+      "machineryShiftLogsCount": 0
+    },
+    "hasActiveUsage": true,
+    "hasHistory": true,
+    "canDelete": false,
+    "canDeactivate": false,
+    "activeUsageReasons": [
+      "stock fisico (12)",
+      "stock reservado (2)",
+      "stock prestado (4)",
+      "prestamos en custodia activos (4)",
+      "requerimientos en proyectos activos o en planificacion (1)"
+    ]
   },
   "stocks": [
     {
@@ -463,7 +525,7 @@ Obtiene la ficha del item junto con el desglose de existencias por almacen, calc
 ---
 
 ### 2.6 Actualizar Item
-Modifica datos descriptivos, unidad base o limite de alerta de un SKU maestro.
+Modifica datos descriptivos, unidad base, limite de alerta o habilitacion operativa (`isActive`) de un SKU maestro.
 
 - **Metodo:** `PUT`
 - **Ruta:** `/api/v1/items/:id`
@@ -489,8 +551,11 @@ Modifica datos descriptivos, unidad base o limite de alerta de un SKU maestro.
 | `trackLot` | boolean | No | Indica si el insumo requiere registrar numero de lote en compras. |
 | `trackExpiration` | boolean | No | Indica si el insumo requiere registrar fecha de caducidad en compras. |
 | `minStockAlert` | number | No | Cantidad minima para alerta de reposicion. |
+| `isActive` | boolean | No | Habilitacion operativa del insumo en el catalogo (`true` para reactivar, `false` para desactivar logicamente si no tiene uso vigente). |
 
 > **Regla de Doble Confirmacion:** Si el insumo cuenta con existencias fisicas (`physicalQty > 0`), movimientos en Kardex, compras o transferencias, cambiar `baseUnit` sin enviar `confirmUnitChange: true` provocara un error `400 Bad Request` con codigo `REQUIRES_DOUBLE_CONFIRMATION`. Al enviar `confirmUnitChange: true`, la modificacion se autoriza. Consultar [Modulo 14 - Unidades de Medida](14_measurement_units.md) para detalles del flujo.
+>
+> **Regla de Desactivacion Segura (`isActive: false`):** Si el insumo estaba activo (`isActive !== false`) y se envia `isActive: false`, el sistema evalua `usageSummary.hasActiveUsage`. Si mantiene uso vigente (stock fisico/reservado/prestado, custodias abiertas, transferencias pendientes o en transito, jornadas de maquinaria abiertas, requerimientos en proyectos `PLANNING`/`ACTIVE` o alias S10 vinculados), rechaza la solicitud con `400 Bad Request` detallando los motivos. Enviar `isActive: true` reactiva el insumo sin restricciones de uso previo.
 
 **Ejemplo de Peticion con Doble Confirmacion:**
 ```json
@@ -539,7 +604,7 @@ Modifica datos descriptivos, unidad base o limite de alerta de un SKU maestro.
 ---
 
 ### 2.7 Eliminar o Desactivar Item
-Permite retirar un insumo del catalogo maestro de forma segura preservando la integridad del inventario y del Kardex. Habilitado para los roles `ADMIN` y `MODERATOR`.
+Permite retirar un insumo del catalogo maestro de forma segura dentro de una transaccion atomica (`prisma.$transaction`), preservando la integridad del inventario, operaciones en curso y del Kardex. Habilitado para los roles `ADMIN` y `MODERATOR`.
 
 - **Metodo:** `DELETE`
 - **Ruta:** `/api/v1/items/:id`
@@ -551,14 +616,21 @@ Permite retirar un insumo del catalogo maestro de forma segura preservando la in
 - `id` (URL Path): UUID del item a eliminar o desactivar.
 
 #### Reglas de Negocio y Validaciones
-1. **Validacion de Stock y Custodias Activas (Bloqueo 400):** Antes de proceder, el sistema verifica simultaneamente en todas las sedes que:
+1. **Evaluacion Integral de Uso Vigente (Bloqueo 400):** Antes de eliminar o desactivar, el sistema verifica simultaneamente en todas las sedes y modulos vinculados (`hasActiveUsage`):
    - `SUM(Stock.physicalQty) == 0`
    - `SUM(Stock.reservedQty) == 0`
+   - `SUM(Stock.loanedQty) == 0`
    - Cero vales de custodia abiertos en `ToolCustody` (`returnDate == null` y `isReverted == false`)
-   Si alguna de estas condiciones no se cumple, la operacion es rechazada con `400 Bad Request`.
-2. **Borrado Fisico vs Borrado Logico:** Una vez confirmado stock cero y sin custodias abiertas, el sistema evalua el historial en las tablas `PurchaseDetail`, `MovementItem`, `TransferItem`, `ProjectRequirement`, `ToolCustody` y `MachineryShiftLog`:
-   - **Sin historial (`totalHistoryCount == 0`):** Ejecuta borrado fisico (`prisma.item.delete`), eliminando en cascada sus filas de `Stock` en cero y sus `ItemAlias`, y responde con `action: "DELETED"`.
-   - **Con historial (`totalHistoryCount > 0`):** Ejecuta borrado logico (`isActive = false`) para preservar la integridad historica del Kardex y reportes, y responde con `action: "DEACTIVATED"`.
+   - Cero transferencias activas en `TransferItem` (`transfer.status` en `PENDING` o `IN_TRANSIT`)
+   - Cero jornadas de maquinaria abiertas en `MachineryShiftLog` (`endDateTime == null` y `isReverted == false`)
+   - Cero requerimientos en proyectos vigentes en `ProjectRequirement` (`project.status` en `PLANNING` o `ACTIVE`)
+   - Cero equivalencias S10 vinculadas en `ItemAlias` (`aliasesCount == 0`)
+   Si cualquiera de estas condiciones de uso vigente esta presente, la operacion se rechaza con `400 Bad Request` listando todas las razones detectadas.
+2. **Borrado Fisico vs Borrado Logico:** Una vez confirmado que no existe uso vigente (`!hasActiveUsage`), el sistema evalua el historial en las tablas `PurchaseDetail`, `MovementItem`, `TransferItem`, `ProjectRequirement`, `ToolCustody` y `MachineryShiftLog`:
+   - **Sin historial (`!hasHistory`):** Ejecuta borrado fisico (`prisma.item.delete`), eliminando en cascada sus filas de `Stock` en cero, y responde con `action: "DELETED"`.
+   - **Con historial cerrado (`hasHistory`):**
+     - Si el insumo ya se encuentra desactivado (`isActive === false`), rechaza con `400 Bad Request` para impedir su borrado fisico y preservar el historial operativo.
+     - Si esta activo, ejecuta borrado logico (`isActive = false`) para preservar la integridad historica del Kardex y reportes, y responde con `action: "DEACTIVATED"`.
 
 #### Respuestas
 **200 OK - Eliminacion fisica (sin historial):**
@@ -569,19 +641,19 @@ Permite retirar un insumo del catalogo maestro de forma segura preservando la in
 }
 ```
 
-**200 OK - Desactivacion logica (con historial contable o logistico):**
+**200 OK - Desactivacion logica (con historial cerrado):**
 ```json
 {
   "action": "DEACTIVATED",
-  "message": "El insumo posee historial contable o logistico. Se ha desactivado logicamente para preservar la integridad del Kardex."
+  "message": "El insumo posee historial cerrado. Se ha desactivado logicamente para preservar la integridad del Kardex."
 }
 ```
 
-**400 Bad Request - Stock o custodias activas pendientes:**
+**400 Bad Request - Uso vigente o insumo ya desactivado con historial:**
 ```json
 {
   "statusCode": 400,
-  "message": "No se puede eliminar el insumo \"Cemento Portland Tipo I\" porque mantiene stock fisico (25), stock reservado (0) o prestamos en custodia activos (0). Primero debe liquidarse o consumirse su stock.",
+  "message": "No se puede eliminar el insumo \"Cemento Portland Tipo I\" porque mantiene uso vigente: stock fisico (25), equivalencias S10 vinculadas (1).",
   "error": "Bad Request"
 }
 ```

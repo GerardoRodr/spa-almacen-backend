@@ -182,7 +182,9 @@ export class DashboardService {
       warehouseId !== '' &&
       warehouseId !== 'ALL';
 
-    const stockWhere: Record<string, unknown> = {};
+    const stockWhere: Record<string, unknown> = {
+      item: { isActive: true, type: { not: ItemType.SERVICE } },
+    };
     if (isSpecificWarehouse) {
       stockWhere.warehouseId = warehouseId;
     }

@@ -306,6 +306,10 @@ describe('ProjectsService', () => {
         ],
       });
 
+      expect(prisma.itemAlias.findMany).toHaveBeenCalledWith({
+        where: { item: { isActive: true } },
+        include: { item: true },
+      });
       expect(result.mappedCount).toBe(2);
       expect(result.unmappedCount).toBe(1);
       expect(result.unmappedItems[0].s10RawName).toBe('ADITIVO DESCONOCIDO S10');

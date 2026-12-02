@@ -90,6 +90,20 @@ describe('MachineryService', () => {
       );
     });
 
+    it('debe lanzar BadRequestException si la maquinaria esta inactiva en el catalogo maestro', async () => {
+      prisma.item.findUnique.mockResolvedValue({
+        id: 'maq-1',
+        sku: 'MAQ-RET-001',
+        name: 'Retroexcavadora',
+        type: ItemType.MACHINERY,
+        isActive: false,
+      });
+
+      await expect(service.startShift(baseDto, adminUser)).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+
     it('debe lanzar BadRequestException si el item no es de tipo MACHINERY', async () => {
       prisma.item.findUnique.mockResolvedValue({
         id: 'maq-1',

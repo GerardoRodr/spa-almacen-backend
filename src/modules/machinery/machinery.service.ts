@@ -81,6 +81,11 @@ export class MachineryService {
     if (!item) {
       throw new NotFoundException('Maquinaria no encontrada');
     }
+    if (item.isActive === false) {
+      throw new BadRequestException(
+        `La maquinaria "${item.name}" (${item.sku}) se encuentra inactiva en el catalogo maestro`,
+      );
+    }
     if (item.type !== ItemType.MACHINERY) {
       throw new BadRequestException(
         'El item seleccionado no esta clasificado como maquinaria (MACHINERY)',

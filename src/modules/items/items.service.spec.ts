@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ConflictException, BadRequestException } from '@nestjs/common';
-import { ItemType, MeterType } from '@prisma/client';
+import { ItemType, MeterType, ProjectStatus, TransferStatus } from '@prisma/client';
 import { ItemsService } from './items.service.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { SequenceGeneratorService } from '../../common/services/sequence-generator.service.js';
@@ -22,7 +22,7 @@ describe('ItemsService', () => {
         delete: vi.fn(),
       },
       itemAlias: {
-        count: vi.fn(),
+        count: vi.fn().mockResolvedValue(0),
         findMany: vi.fn(),
         findUnique: vi.fn(),
         findFirst: vi.fn().mockResolvedValue(null),
@@ -989,6 +989,280 @@ describe('ItemsService', () => {
           id: { not: 'al-1' },
         },
       });
+    });
+  });
+
+  describe('Fase 1: usageSummary, baja segura integral y activacion/desactivacion', () => {
+    it('debe retornar usageSummary completo en findOne reflejando uso vigente e historial', async () => {
+      vi.spyOn(prisma.item, 'findUnique').mockResolvedValue({
+        id: 'item-1',
+        sku: 'MAT-0001',
+        name: 'Cemento',
+        isActive: true,
+        aliases: [],
+        stocks: [
+          {
+            warehouseId: 'wh-central',
+            physicalQty: 10,
+            reservedQty: 4,
+            loanedQty: 0,
+            warehouse: { id: 'wh-central', name: 'Central', type: 'CENTRAL' },
+          },
+        ],
+      } as any);
+      vi.spyOn(prisma.stock, 'count').mockResolvedValue(1);
+      vi.spyOn(prisma.purchaseDetail, 'count').mockResolvedValue(2);
+      vi.spyOn(prisma.itemAlias, 'count').mockResolvedValue(1);
+      vi.spyOn(prisma.transferItem, 'count').mockImplementation((({ where }: any) =>
+        Promise.resolve(where?.transfer ? 1 : 3)) as any);
+
+      const result = await service.findOne('item-1');
+
+      expect(result.usageSummary).toEqual({
+        activeUsage: {
+          totalPhysicalQty: 10,
+          totalReservedQty: 4,
+          totalLoanedQty: 0,
+          openCustodiesCount: 0,
+          inTransitTransfersCount: 1,
+          openMachineryShiftsCount: 0,
+          activeProjectRequirementsCount: 0,
+          aliasesCount: 1,
+        },
+        historyUsage: {
+          purchaseDetailsCount: 2,
+          movementItemsCount: 0,
+          transferItemsCount: 3,
+          projectRequirementsCount: 0,
+          toolCustodiesCount: 0,
+          machineryShiftLogsCount: 0,
+        },
+        hasActiveUsage: true,
+        hasHistory: true,
+        canDelete: false,
+        canDeactivate: false,
+        activeUsageReasons: [
+          'stock fisico (10)',
+          'stock reservado (4)',
+          'transferencias pendientes o en transito (1)',
+          'equivalencias S10 vinculadas (1)',
+        ],
+      });
+    });
+
+    it('debe bloquear remove cuando el insumo tiene loanedQty > 0', async () => {
+      vi.spyOn(prisma.item, 'findUnique').mockResolvedValue({
+        id: 'item-loan',
+        name: 'Amoladora',
+        isActive: true,
+        stocks: [{ physicalQty: 0, reservedQty: 0, loanedQty: 2 }],
+      } as any);
+
+      await expect(service.remove('item-loan')).rejects.toThrow(
+        /stock prestado \(2\)/,
+      );
+    });
+
+    it('debe bloquear remove cuando el insumo tiene transferencias PENDING o IN_TRANSIT', async () => {
+      vi.spyOn(prisma.item, 'findUnique').mockResolvedValue({
+        id: 'item-trf',
+        name: 'Acero 1/2',
+        isActive: true,
+        stocks: [{ physicalQty: 0, reservedQty: 0, loanedQty: 0 }],
+      } as any);
+      vi.spyOn(prisma.transferItem, 'count').mockImplementation((({ where }: any) => {
+        if (where?.transfer?.status?.in?.includes(TransferStatus.PENDING)) {
+          return Promise.resolve(2);
+        }
+        return Promise.resolve(2);
+      }) as any);
+
+      await expect(service.remove('item-trf')).rejects.toThrow(
+        /transferencias pendientes o en transito \(2\)/,
+      );
+    });
+
+    it('debe bloquear remove cuando el insumo tiene jornadas de maquinaria abiertas', async () => {
+      vi.spyOn(prisma.item, 'findUnique').mockResolvedValue({
+        id: 'item-maq',
+        name: 'Retroexcavadora',
+        isActive: true,
+        stocks: [],
+      } as any);
+      vi.spyOn(prisma.machineryShiftLog, 'count').mockImplementation((({ where }: any) =>
+        Promise.resolve(where?.endDateTime === null ? 1 : 4)) as any);
+
+      await expect(service.remove('item-maq')).rejects.toThrow(
+        /jornadas de maquinaria abiertas \(1\)/,
+      );
+    });
+
+    it('debe bloquear remove cuando el insumo tiene requerimientos en proyectos PLANNING o ACTIVE', async () => {
+      vi.spyOn(prisma.item, 'findUnique').mockResolvedValue({
+        id: 'item-proj',
+        name: 'Tuberia PVC',
+        isActive: true,
+        stocks: [],
+      } as any);
+      vi.spyOn(prisma.projectRequirement, 'count').mockImplementation((({ where }: any) => {
+        if (
+          where?.project?.status?.in?.includes(ProjectStatus.PLANNING) &&
+          where?.project?.status?.in?.includes(ProjectStatus.ACTIVE)
+        ) {
+          return Promise.resolve(1);
+        }
+        return Promise.resolve(3);
+      }) as any);
+
+      await expect(service.remove('item-proj')).rejects.toThrow(
+        /requerimientos en proyectos activos o en planificacion \(1\)/,
+      );
+    });
+
+    it('debe bloquear remove cuando el insumo tiene equivalencias S10 (ItemAlias) vinculadas', async () => {
+      vi.spyOn(prisma.item, 'findUnique').mockResolvedValue({
+        id: 'item-alias',
+        name: 'Alambre Negro',
+        isActive: true,
+        stocks: [],
+      } as any);
+      vi.spyOn(prisma.itemAlias, 'count').mockResolvedValue(2);
+
+      await expect(service.remove('item-alias')).rejects.toThrow(
+        /equivalencias S10 vinculadas \(2\)/,
+      );
+    });
+
+    it('debe rechazar remove si el insumo ya esta inactivo y conserva historial cerrado', async () => {
+      vi.spyOn(prisma.item, 'findUnique').mockResolvedValue({
+        id: 'item-inactivo',
+        name: 'Cemento Inactivo',
+        isActive: false,
+        stocks: [],
+      } as any);
+      vi.spyOn(prisma.movementItem, 'count').mockResolvedValue(5);
+
+      await expect(service.remove('item-inactivo')).rejects.toThrow(
+        /ya se encuentra desactivado y conserva historial operativo/,
+      );
+      expect(prisma.item.delete).not.toHaveBeenCalled();
+      expect(prisma.item.update).not.toHaveBeenCalled();
+    });
+
+    it('debe desactivar logicamente en remove cuando tiene historial cerrado sin uso vigente', async () => {
+      vi.spyOn(prisma.item, 'findUnique').mockResolvedValue({
+        id: 'item-hist-cerrado',
+        name: 'Excavadora Historica',
+        isActive: true,
+        stocks: [{ physicalQty: 0, reservedQty: 0, loanedQty: 0 }],
+      } as any);
+      vi.spyOn(prisma.transferItem, 'count').mockImplementation((({ where }: any) =>
+        Promise.resolve(where?.transfer ? 0 : 2)) as any);
+      vi.spyOn(prisma.projectRequirement, 'count').mockImplementation((({ where }: any) =>
+        Promise.resolve(where?.project ? 0 : 1)) as any);
+      vi.spyOn(prisma.toolCustody, 'count').mockImplementation((({ where }: any) =>
+        Promise.resolve(where?.returnDate === null ? 0 : 3)) as any);
+      vi.spyOn(prisma.machineryShiftLog, 'count').mockImplementation((({ where }: any) =>
+        Promise.resolve(where?.endDateTime === null ? 0 : 2)) as any);
+      vi.spyOn(prisma.item, 'update').mockResolvedValue({
+        id: 'item-hist-cerrado',
+        isActive: false,
+      } as any);
+
+      const result = await service.remove('item-hist-cerrado');
+
+      expect(result.action).toBe('DEACTIVATED');
+      expect(prisma.item.update).toHaveBeenCalledWith({
+        where: { id: 'item-hist-cerrado' },
+        data: { isActive: false },
+      });
+    });
+
+    it('debe eliminar fisicamente en remove cuando no tiene uso vigente ni historial', async () => {
+      vi.spyOn(prisma.item, 'findUnique').mockResolvedValue({
+        id: 'item-sin-uso',
+        name: 'Item Prueba',
+        isActive: true,
+        stocks: [{ physicalQty: 0, reservedQty: 0, loanedQty: 0 }],
+      } as any);
+      vi.spyOn(prisma.item, 'delete').mockResolvedValue({ id: 'item-sin-uso' } as any);
+
+      const result = await service.remove('item-sin-uso');
+
+      expect(result.action).toBe('DELETED');
+      expect(prisma.item.delete).toHaveBeenCalledWith({
+        where: { id: 'item-sin-uso' },
+      });
+    });
+
+    it('debe bloquear update con isActive: false si el insumo mantiene uso vigente', async () => {
+      vi.spyOn(prisma.item, 'findUnique').mockResolvedValue({
+        id: 'item-1',
+        name: 'Cemento',
+        baseUnit: 'BOLSA',
+        type: ItemType.CONSUMABLE,
+        isActive: true,
+        aliases: [],
+        stocks: [{ physicalQty: 5, reservedQty: 0, loanedQty: 0 }],
+      } as any);
+
+      await expect(
+        service.update('item-1', { isActive: false }),
+      ).rejects.toThrow(BadRequestException);
+      expect(prisma.item.update).not.toHaveBeenCalled();
+    });
+
+    it('debe permitir desactivar via update con isActive: false cuando no existe uso vigente', async () => {
+      vi.spyOn(prisma.item, 'findUnique').mockResolvedValue({
+        id: 'item-1',
+        name: 'Cemento',
+        baseUnit: 'BOLSA',
+        type: ItemType.CONSUMABLE,
+        isActive: true,
+        aliases: [],
+        stocks: [{ physicalQty: 0, reservedQty: 0, loanedQty: 0 }],
+      } as any);
+      vi.spyOn(prisma.purchaseDetail, 'count').mockResolvedValue(4);
+      vi.spyOn(prisma.item, 'update').mockResolvedValue({
+        id: 'item-1',
+        isActive: false,
+      } as any);
+
+      const result = await service.update('item-1', { isActive: false });
+
+      expect(result.isActive).toBe(false);
+      expect(prisma.item.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'item-1' },
+          data: expect.objectContaining({ isActive: false }),
+        }),
+      );
+    });
+
+    it('debe permitir reactivar via update con isActive: true', async () => {
+      vi.spyOn(prisma.item, 'findUnique').mockResolvedValue({
+        id: 'item-1',
+        name: 'Cemento',
+        baseUnit: 'BOLSA',
+        type: ItemType.CONSUMABLE,
+        isActive: false,
+        aliases: [],
+        stocks: [],
+      } as any);
+      vi.spyOn(prisma.item, 'update').mockResolvedValue({
+        id: 'item-1',
+        isActive: true,
+      } as any);
+
+      const result = await service.update('item-1', { isActive: true });
+
+      expect(result.isActive).toBe(true);
+      expect(prisma.item.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'item-1' },
+          data: expect.objectContaining({ isActive: true }),
+        }),
+      );
     });
   });
 });
