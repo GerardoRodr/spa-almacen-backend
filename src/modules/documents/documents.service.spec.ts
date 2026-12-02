@@ -33,6 +33,9 @@ describe('DocumentsService', () => {
     toolCustody: {
       findUnique: ReturnType<typeof vi.fn>;
     };
+    supplier: {
+      findUnique: ReturnType<typeof vi.fn>;
+    };
     documentAttachment: {
       create: ReturnType<typeof vi.fn>;
       findMany: ReturnType<typeof vi.fn>;
@@ -64,6 +67,9 @@ describe('DocumentsService', () => {
         findUnique: vi.fn(),
       },
       toolCustody: {
+        findUnique: vi.fn(),
+      },
+      supplier: {
         findUnique: vi.fn(),
       },
       documentAttachment: {
@@ -251,6 +257,57 @@ describe('DocumentsService', () => {
       ).rejects.toThrow('Fallo de base de datos');
 
       expect(storageService.deleteFile).toHaveBeenCalledWith('custody/2026/10/entrega.webp');
+    });
+
+    it('debe guardar adjunto de proveedor en carpeta suppliers cuando el proveedor existe', async () => {
+      prisma.supplier.findUnique.mockResolvedValue({ id: 'sup-1' });
+      storageService.savePdf.mockResolvedValue({
+        storedPath: 'suppliers/2026/12/ficha.pdf',
+        mimeType: 'application/pdf',
+        fileSizeBytes: 300000,
+      });
+      prisma.documentAttachment.create.mockResolvedValue({
+        id: 'doc-sup-1',
+        supplierId: 'sup-1',
+        storedPath: 'suppliers/2026/12/ficha.pdf',
+        isConfidential: false,
+      });
+
+      const file = {
+        buffer: Buffer.from('%PDF-1.4 ficha'),
+        originalname: 'ficha_ruc.pdf',
+        mimetype: 'application/pdf',
+      };
+
+      const result = await service.upload(file, { supplierId: 'sup-1' });
+
+      expect(prisma.supplier.findUnique).toHaveBeenCalledWith({
+        where: { id: 'sup-1' },
+      });
+      expect(storageService.savePdf).toHaveBeenCalledWith(
+        file.buffer,
+        'suppliers',
+      );
+      expect(prisma.documentAttachment.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          supplierId: 'sup-1',
+          isConfidential: false,
+        }),
+      });
+      expect(result.id).toBe('doc-sup-1');
+    });
+
+    it('debe lanzar NotFoundException si se intenta subir documento para proveedor inexistente', async () => {
+      prisma.supplier.findUnique.mockResolvedValue(null);
+      const file = {
+        buffer: Buffer.from('%PDF-1.4 ficha'),
+        originalname: 'ficha_ruc.pdf',
+        mimetype: 'application/pdf',
+      };
+
+      await expect(
+        service.upload(file, { supplierId: 'sup-inexistente' }),
+      ).rejects.toThrow(NotFoundException);
     });
   });
 
@@ -440,6 +497,23 @@ describe('DocumentsService', () => {
         orderBy: { createdAt: 'desc' },
       });
     });
+
+    it('debe filtrar por supplierId si se incluye en el DTO', async () => {
+      prisma.documentAttachment.count.mockResolvedValue(2);
+      prisma.documentAttachment.findMany.mockResolvedValue([]);
+
+      await service.findAll(
+        { supplierId: 'sup-1' },
+        { id: 'admin1', role: Role.ADMIN },
+      );
+
+      expect(prisma.documentAttachment.findMany).toHaveBeenCalledWith({
+        where: { supplierId: 'sup-1' },
+        skip: 0,
+        take: 20,
+        orderBy: { createdAt: 'desc' },
+      });
+    });
   });
 
   describe('findOne', () => {
@@ -564,6 +638,39 @@ describe('DocumentsService', () => {
         'purchases/2026/11/doc.pdf',
       );
       expect(res.deleted).toBe(true);
+    });
+
+    it('debe eliminar adjunto de proveedor solo si pertenece a ese proveedor', async () => {
+      prisma.documentAttachment.findUnique.mockResolvedValueOnce({
+        id: 'doc-sup-1',
+        supplierId: 'otro-sup',
+        storedPath: 'suppliers/2026/12/doc.pdf',
+      });
+
+      await expect(
+        service.removeSupplierAttachment('sup-1', 'doc-sup-1'),
+      ).rejects.toThrow(NotFoundException);
+
+      prisma.documentAttachment.findUnique.mockResolvedValueOnce({
+        id: 'doc-sup-1',
+        supplierId: 'sup-1',
+        storedPath: 'suppliers/2026/12/doc.pdf',
+      });
+      storageService.deleteFile.mockResolvedValue(undefined);
+      prisma.documentAttachment.delete.mockResolvedValue({});
+
+      const res = await service.removeSupplierAttachment('sup-1', 'doc-sup-1');
+      expect(storageService.deleteFile).toHaveBeenCalledWith(
+        'suppliers/2026/12/doc.pdf',
+      );
+      expect(prisma.documentAttachment.delete).toHaveBeenCalledWith({
+        where: { id: 'doc-sup-1' },
+      });
+      expect(res).toEqual({
+        id: 'doc-sup-1',
+        supplierId: 'sup-1',
+        deleted: true,
+      });
     });
   });
 });

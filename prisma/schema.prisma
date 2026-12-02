@@ -299,16 +299,37 @@ model ProjectRequirement {
 // --------------------------------------------------------
 
 model Supplier {
-  id           String     @id @default(uuid())
-  taxId        String?    @unique // RUC 11 digitos (opcional)
-  businessName String
-  contactPhone String?
-  contactEmail String?
-  address      String?
-  notes        String?    @db.Text
-  
-  purchases    Purchase[]
-  createdAt    DateTime   @default(now())
+  id            String                @id @default(uuid())
+  taxId         String?               @unique // RUC 11 digitos (opcional)
+  businessName  String
+  contactPhone  String?
+  contactEmail  String?
+  address       String?
+  notes         String?               @db.Text
+  paymentMethod String?
+
+  purchases     Purchase[]
+  bankAccounts  SupplierBankAccount[]
+  documents     DocumentAttachment[]
+  createdAt     DateTime              @default(now())
+}
+
+model SupplierBankAccount {
+  id            String   @id @default(uuid())
+  supplierId    String
+  bankName      String
+  accountNumber String
+  cci           String?
+  currency      Currency @default(PEN)
+  accountType   String?
+  isPrimary     Boolean  @default(false)
+
+  supplier      Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([supplierId])
 }
 
 model Purchase {
@@ -549,30 +570,33 @@ model ToolCustody {
 // --------------------------------------------------------
 
 model DocumentAttachment {
-  id            String       @id @default(uuid())
-  purchaseId    String?
-  transferId    String?
-  movementId    String?
-  custodyId     String?
-  proofType     String?      // DISPATCH | RETURN
+  id             String       @id @default(uuid())
+  purchaseId     String?
+  transferId     String?
+  movementId     String?
+  custodyId      String?
+  supplierId     String?
+  proofType      String?      // DISPATCH | RETURN
   
-  originalName  String
-  storedPath    String       // Ruta interna segura
-  mimeType      String
-  fileSizeBytes Int
-  isConfidential Boolean     @default(false) // True si contiene precios ej. facturas
+  originalName   String
+  storedPath     String       // Ruta interna segura
+  mimeType       String
+  fileSizeBytes  Int
+  isConfidential Boolean      @default(false) // True si contiene precios ej. facturas
   
-  purchase      Purchase?    @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
-  transfer      Transfer?    @relation(fields: [transferId], references: [id], onDelete: Cascade)
-  movement      Movement?    @relation(fields: [movementId], references: [id], onDelete: Cascade)
-  custody       ToolCustody? @relation(fields: [custodyId], references: [id], onDelete: Cascade)
+  purchase       Purchase?    @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  transfer       Transfer?    @relation(fields: [transferId], references: [id], onDelete: Cascade)
+  movement       Movement?    @relation(fields: [movementId], references: [id], onDelete: Cascade)
+  custody        ToolCustody? @relation(fields: [custodyId], references: [id], onDelete: Cascade)
+  supplier       Supplier?    @relation(fields: [supplierId], references: [id], onDelete: Cascade)
   
-  createdAt     DateTime     @default(now())
+  createdAt      DateTime     @default(now())
 
   @@index([purchaseId])
   @@index([transferId])
   @@index([movementId])
   @@index([custodyId])
+  @@index([supplierId])
 }
 
 // --------------------------------------------------------

@@ -60,6 +60,14 @@ export class DocumentFilterDto {
   custodyId?: string;
 
   @ApiPropertyOptional({
+    example: '55555555-5555-5555-5555-555555555555',
+    description: 'Filtrar documentos por identificador de proveedor',
+  })
+  @IsOptional()
+  @IsUUID('4', { message: 'supplierId debe ser un UUID valido' })
+  supplierId?: string;
+
+  @ApiPropertyOptional({
     example: 'DISPATCH',
     enum: ['DISPATCH', 'RETURN'],
     description: 'Filtrar documentos por tipo de evidencia (DISPATCH o RETURN)',

@@ -3,16 +3,41 @@ import {
   NotFoundException,
   ConflictException,
   BadRequestException,
+  ForbiddenException,
+  Optional,
 } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Currency, Prisma, Role } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service.js';
-import { CreateSupplierDto } from './dto/create-supplier.dto.js';
+import { StorageService } from '../documents/storage.service.js';
+import {
+  CreateSupplierDto,
+  SupplierBankAccountDto,
+} from './dto/create-supplier.dto.js';
 import { UpdateSupplierDto } from './dto/update-supplier.dto.js';
 import { SupplierFilterDto } from './dto/supplier-filter.dto.js';
 
 @Injectable()
 export class SuppliersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly storageService?: StorageService,
+  ) {}
+
+  // Normalizar cuentas bancarias garantizando una sola cuenta principal cuando hay elementos
+  private normalizeBankAccounts(accounts: SupplierBankAccountDto[]) {
+    if (!accounts.length) return [];
+    const firstPrimaryIdx = accounts.findIndex((acc) => acc.isPrimary === true);
+    const primaryIdx = firstPrimaryIdx >= 0 ? firstPrimaryIdx : 0;
+
+    return accounts.map((acc, index) => ({
+      bankName: acc.bankName.trim(),
+      accountNumber: acc.accountNumber.trim(),
+      cci: acc.cci?.trim() || null,
+      currency: acc.currency ?? Currency.PEN,
+      accountType: acc.accountType?.trim() || null,
+      isPrimary: index === primaryIdx,
+    }));
+  }
 
   // Listar proveedores con paginacion y busqueda por RUC o razon social
   async findAll(filter: SupplierFilterDto) {
@@ -44,8 +69,11 @@ export class SuppliersService {
         take: limit,
         orderBy,
         include: {
+          bankAccounts: {
+            orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
+          },
           _count: {
-            select: { purchases: true },
+            select: { purchases: true, documents: true },
           },
         },
       }),
@@ -67,6 +95,12 @@ export class SuppliersService {
     const supplier = await this.prisma.supplier.findUnique({
       where: { id },
       include: {
+        bankAccounts: {
+          orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
+        },
+        documents: {
+          orderBy: { createdAt: 'desc' },
+        },
         purchases: {
           take: 10,
           orderBy: { issueDate: 'desc' },
@@ -80,7 +114,7 @@ export class SuppliersService {
           },
         },
         _count: {
-          select: { purchases: true },
+          select: { purchases: true, documents: true },
         },
       },
     });
@@ -93,7 +127,17 @@ export class SuppliersService {
   }
 
   // Registrar nuevo proveedor comercial validando RUC unico cuando se proporciona
-  async create(dto: CreateSupplierDto) {
+  async create(dto: CreateSupplierDto, user?: { id?: string; role?: Role }) {
+    if (
+      user?.role === Role.WAREHOUSE_KEEPER &&
+      (Boolean(dto.paymentMethod?.trim()) ||
+        (dto.bankAccounts && dto.bankAccounts.length > 0))
+    ) {
+      throw new ForbiddenException(
+        'Solo administradores y moderadores pueden registrar cuentas bancarias o medio de pago',
+      );
+    }
+
     const normalizedTaxId = dto.taxId?.trim() || null;
 
     if (normalizedTaxId !== null) {
@@ -108,15 +152,35 @@ export class SuppliersService {
       }
     }
 
+    const baseData: Prisma.SupplierCreateInput = {
+      taxId: normalizedTaxId,
+      businessName: dto.businessName.trim(),
+      contactPhone: dto.contactPhone?.trim(),
+      contactEmail: dto.contactEmail?.trim(),
+      address: dto.address?.trim(),
+      notes: dto.notes ? dto.notes.trim() : null,
+      ...(dto.paymentMethod !== undefined && {
+        paymentMethod: dto.paymentMethod ? dto.paymentMethod.trim() : null,
+      }),
+    };
+
+    if (dto.bankAccounts && dto.bankAccounts.length > 0) {
+      const normalizedAccounts = this.normalizeBankAccounts(dto.bankAccounts);
+      return this.prisma.supplier.create({
+        data: {
+          ...baseData,
+          bankAccounts: {
+            create: normalizedAccounts,
+          },
+        },
+        include: {
+          bankAccounts: true,
+        },
+      });
+    }
+
     return this.prisma.supplier.create({
-      data: {
-        taxId: normalizedTaxId,
-        businessName: dto.businessName.trim(),
-        contactPhone: dto.contactPhone?.trim(),
-        contactEmail: dto.contactEmail?.trim(),
-        address: dto.address?.trim(),
-        notes: dto.notes ? dto.notes.trim() : null,
-      },
+      data: baseData,
     });
   }
 
@@ -144,24 +208,67 @@ export class SuppliersService {
       }
     }
 
+    const updateData: Prisma.SupplierUpdateInput = {
+      ...(normalizedTaxId !== undefined && { taxId: normalizedTaxId }),
+      ...(dto.businessName && { businessName: dto.businessName.trim() }),
+      ...(dto.contactPhone !== undefined && {
+        contactPhone: dto.contactPhone ? dto.contactPhone.trim() : null,
+      }),
+      ...(dto.contactEmail !== undefined && {
+        contactEmail: dto.contactEmail ? dto.contactEmail.trim() : null,
+      }),
+      ...(dto.address !== undefined && {
+        address: dto.address ? dto.address.trim() : null,
+      }),
+      ...(dto.notes !== undefined && {
+        notes: dto.notes ? dto.notes.trim() : null,
+      }),
+      ...(dto.paymentMethod !== undefined && {
+        paymentMethod: dto.paymentMethod ? dto.paymentMethod.trim() : null,
+      }),
+    };
+
+    if (dto.bankAccounts !== undefined) {
+      const normalizedAccounts = this.normalizeBankAccounts(dto.bankAccounts);
+      return this.prisma.$transaction(async (tx) => {
+        await tx.supplier.update({
+          where: { id },
+          data: updateData,
+        });
+
+        await tx.supplierBankAccount.deleteMany({
+          where: { supplierId: id },
+        });
+
+        if (normalizedAccounts.length > 0) {
+          await tx.supplierBankAccount.createMany({
+            data: normalizedAccounts.map((acc) => ({
+              ...acc,
+              supplierId: id,
+            })),
+          });
+        }
+
+        return tx.supplier.findUnique({
+          where: { id },
+          include: {
+            bankAccounts: {
+              orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
+            },
+            documents: {
+              orderBy: { createdAt: 'desc' },
+            },
+            _count: {
+              select: { purchases: true, documents: true },
+            },
+          },
+        });
+      });
+    }
+
     return this.prisma.supplier.update({
       where: { id },
-      data: {
-        ...(normalizedTaxId !== undefined && { taxId: normalizedTaxId }),
-        ...(dto.businessName && { businessName: dto.businessName.trim() }),
-        ...(dto.contactPhone !== undefined && {
-          contactPhone: dto.contactPhone ? dto.contactPhone.trim() : null,
-        }),
-        ...(dto.contactEmail !== undefined && {
-          contactEmail: dto.contactEmail ? dto.contactEmail.trim() : null,
-        }),
-        ...(dto.address !== undefined && {
-          address: dto.address ? dto.address.trim() : null,
-        }),
-        ...(dto.notes !== undefined && {
-          notes: dto.notes ? dto.notes.trim() : null,
-        }),
-      },
+      data: updateData,
     });
   }
 
@@ -170,6 +277,9 @@ export class SuppliersService {
     const supplier = await this.prisma.supplier.findUnique({
       where: { id },
       include: {
+        documents: {
+          select: { id: true, storedPath: true },
+        },
         _count: {
           select: { purchases: true },
         },
@@ -188,6 +298,14 @@ export class SuppliersService {
     }
 
     await this.prisma.supplier.delete({ where: { id } });
+
+    if (this.storageService && supplier.documents?.length) {
+      await Promise.allSettled(
+        supplier.documents.map((d) =>
+          this.storageService!.deleteFile(d.storedPath),
+        ),
+      );
+    }
 
     return {
       deleted: true,

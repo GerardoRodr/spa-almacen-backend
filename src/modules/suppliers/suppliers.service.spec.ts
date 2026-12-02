@@ -4,12 +4,18 @@ import {
   NotFoundException,
   ConflictException,
   BadRequestException,
+  ForbiddenException,
 } from '@nestjs/common';
+import { Currency, Role } from '@prisma/client';
 import { SuppliersService } from './suppliers.service.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
+import { StorageService } from '../documents/storage.service.js';
 
 describe('SuppliersService', () => {
   let service: SuppliersService;
+  let storageService: {
+    deleteFile: ReturnType<typeof vi.fn>;
+  };
   let prisma: {
     supplier: {
       findMany: ReturnType<typeof vi.fn>;
@@ -19,9 +25,18 @@ describe('SuppliersService', () => {
       update: ReturnType<typeof vi.fn>;
       delete: ReturnType<typeof vi.fn>;
     };
+    supplierBankAccount: {
+      deleteMany: ReturnType<typeof vi.fn>;
+      createMany: ReturnType<typeof vi.fn>;
+    };
+    $transaction: ReturnType<typeof vi.fn>;
   };
 
   beforeEach(async () => {
+    storageService = {
+      deleteFile: vi.fn().mockResolvedValue(undefined),
+    };
+
     prisma = {
       supplier: {
         findMany: vi.fn(),
@@ -31,7 +46,15 @@ describe('SuppliersService', () => {
         update: vi.fn(),
         delete: vi.fn(),
       },
+      supplierBankAccount: {
+        deleteMany: vi.fn(),
+        createMany: vi.fn(),
+      },
+      $transaction: vi.fn(),
     };
+    prisma.$transaction.mockImplementation((cb: (tx: typeof prisma) => unknown) =>
+      cb(prisma),
+    );
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -39,6 +62,10 @@ describe('SuppliersService', () => {
         {
           provide: PrismaService,
           useValue: prisma,
+        },
+        {
+          provide: StorageService,
+          useValue: storageService,
         },
       ],
     }).compile();
@@ -193,6 +220,88 @@ describe('SuppliersService', () => {
         }),
       });
     });
+
+    it('debe registrar cuentas bancarias normalizando principal unica y moneda', async () => {
+      const dto = {
+        businessName: 'PROVEEDOR BANCARIZADO S.A.C.',
+        paymentMethod: 'TRANSFERENCIA',
+        bankAccounts: [
+          {
+            bankName: ' BCP ',
+            accountNumber: ' 191-0001 ',
+            cci: '',
+            accountType: ' CORRIENTE ',
+          },
+          {
+            bankName: 'BBVA',
+            accountNumber: '0011-0002',
+            currency: Currency.USD,
+            isPrimary: false,
+          },
+        ],
+      };
+
+      prisma.supplier.create.mockResolvedValue({
+        id: 'sup-bank',
+        ...dto,
+      });
+
+      await service.create(dto, { id: 'admin-1', role: Role.ADMIN });
+
+      expect(prisma.supplier.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          paymentMethod: 'TRANSFERENCIA',
+          bankAccounts: {
+            create: [
+              {
+                bankName: 'BCP',
+                accountNumber: '191-0001',
+                cci: null,
+                currency: Currency.PEN,
+                accountType: 'CORRIENTE',
+                isPrimary: true,
+              },
+              {
+                bankName: 'BBVA',
+                accountNumber: '0011-0002',
+                cci: null,
+                currency: Currency.USD,
+                accountType: null,
+                isPrimary: false,
+              },
+            ],
+          },
+        }),
+        include: { bankAccounts: true },
+      });
+    });
+
+    it('debe bloquear con ForbiddenException si WAREHOUSE_KEEPER envia cuentas o medio de pago', async () => {
+      await expect(
+        service.create(
+          {
+            businessName: 'PROVEEDOR TEST',
+            paymentMethod: 'CONTADO',
+          },
+          { id: 'wk-1', role: Role.WAREHOUSE_KEEPER },
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      await expect(
+        service.create(
+          {
+            businessName: 'PROVEEDOR TEST',
+            bankAccounts: [
+              {
+                bankName: 'BCP',
+                accountNumber: '191-123',
+              },
+            ],
+          },
+          { id: 'wk-1', role: Role.WAREHOUSE_KEEPER },
+        ),
+      ).rejects.toThrow(ForbiddenException);
+    });
   });
 
   describe('update', () => {
@@ -257,6 +366,92 @@ describe('SuppliersService', () => {
         service.update('inexistente', { businessName: 'Test' }),
       ).rejects.toThrow(NotFoundException);
     });
+
+    it('debe reemplazar cuentas bancarias en transaccion y actualizar paymentMethod', async () => {
+      const existing = {
+        id: 'sup-1',
+        taxId: '20100138112',
+        businessName: 'ACEROS AREQUIPA',
+      };
+      const updated = {
+        ...existing,
+        paymentMethod: 'CREDITO 30 DIAS',
+        bankAccounts: [
+          {
+            id: 'ba-1',
+            supplierId: 'sup-1',
+            bankName: 'Interbank',
+            accountNumber: '200-300',
+            cci: '003200',
+            currency: Currency.USD,
+            accountType: 'CORRIENTE',
+            isPrimary: true,
+          },
+        ],
+        documents: [],
+        _count: { purchases: 0, documents: 0 },
+      };
+
+      prisma.supplier.findUnique
+        .mockResolvedValueOnce(existing)
+        .mockResolvedValueOnce(updated);
+      prisma.supplier.update.mockResolvedValue(existing);
+      prisma.supplierBankAccount.deleteMany.mockResolvedValue({ count: 1 });
+      prisma.supplierBankAccount.createMany.mockResolvedValue({ count: 1 });
+
+      const result = await service.update('sup-1', {
+        paymentMethod: 'CREDITO 30 DIAS',
+        bankAccounts: [
+          {
+            bankName: 'Interbank',
+            accountNumber: '200-300',
+            cci: '003200',
+            currency: Currency.USD,
+            accountType: 'CORRIENTE',
+            isPrimary: true,
+          },
+          {
+            bankName: 'BCP',
+            accountNumber: '191-999',
+            isPrimary: true,
+          },
+        ],
+      });
+
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(prisma.supplier.update).toHaveBeenCalledWith({
+        where: { id: 'sup-1' },
+        data: expect.objectContaining({
+          paymentMethod: 'CREDITO 30 DIAS',
+        }),
+      });
+      expect(prisma.supplierBankAccount.deleteMany).toHaveBeenCalledWith({
+        where: { supplierId: 'sup-1' },
+      });
+      expect(prisma.supplierBankAccount.createMany).toHaveBeenCalledWith({
+        data: [
+          {
+            supplierId: 'sup-1',
+            bankName: 'Interbank',
+            accountNumber: '200-300',
+            cci: '003200',
+            currency: Currency.USD,
+            accountType: 'CORRIENTE',
+            isPrimary: true,
+          },
+          {
+            supplierId: 'sup-1',
+            bankName: 'BCP',
+            accountNumber: '191-999',
+            cci: null,
+            currency: Currency.PEN,
+            accountType: null,
+            isPrimary: false,
+          },
+        ],
+      });
+      expect(result).toEqual(updated);
+    });
   });
 
   describe('remove', () => {
@@ -298,6 +493,33 @@ describe('SuppliersService', () => {
       await expect(service.remove('inexistente')).rejects.toThrow(
         NotFoundException,
       );
+    });
+
+    it('debe limpiar los archivos adjuntos en disco cuando elimina proveedor con documentos', async () => {
+      prisma.supplier.findUnique.mockResolvedValue({
+        id: 'sup-docs',
+        businessName: 'PROVEEDOR CON DOCS',
+        documents: [
+          { id: 'doc-1', storedPath: 'suppliers/2026/12/ficha.pdf' },
+          { id: 'doc-2', storedPath: 'suppliers/2026/12/catalogo.webp' },
+        ],
+        _count: { purchases: 0 },
+      });
+      prisma.supplier.delete.mockResolvedValue({ id: 'sup-docs' });
+
+      const result = await service.remove('sup-docs');
+
+      expect(prisma.supplier.delete).toHaveBeenCalledWith({
+        where: { id: 'sup-docs' },
+      });
+      expect(storageService.deleteFile).toHaveBeenCalledTimes(2);
+      expect(storageService.deleteFile).toHaveBeenCalledWith(
+        'suppliers/2026/12/ficha.pdf',
+      );
+      expect(storageService.deleteFile).toHaveBeenCalledWith(
+        'suppliers/2026/12/catalogo.webp',
+      );
+      expect(result.deleted).toBe(true);
     });
   });
 });

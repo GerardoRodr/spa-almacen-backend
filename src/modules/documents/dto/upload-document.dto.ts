@@ -36,6 +36,14 @@ export class UploadDocumentDto {
   custodyId?: string;
 
   @ApiPropertyOptional({
+    example: '55555555-5555-5555-5555-555555555555',
+    description: 'Identificador del proveedor vinculado',
+  })
+  @IsOptional()
+  @IsUUID('4', { message: 'supplierId debe ser un UUID valido' })
+  supplierId?: string;
+
+  @ApiPropertyOptional({
     example: 'DISPATCH',
     enum: ['DISPATCH', 'RETURN'],
     description:

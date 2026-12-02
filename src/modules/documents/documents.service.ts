@@ -83,6 +83,15 @@ export class DocumentsService {
       }
       return 'custody';
     }
+    if (dto.supplierId) {
+      const supplier = await this.prisma.supplier.findUnique({
+        where: { id: dto.supplierId },
+      });
+      if (!supplier) {
+        throw new NotFoundException('El proveedor vinculado no existe');
+      }
+      return 'suppliers';
+    }
     return 'general';
   }
 
@@ -160,6 +169,7 @@ export class DocumentsService {
           transferId: dto.transferId ?? null,
           movementId: dto.movementId ?? null,
           custodyId: dto.custodyId ?? null,
+          supplierId: dto.supplierId ?? null,
           proofType: dto.proofType ?? null,
           originalName: file.originalname?.trim() || 'documento',
           storedPath: saved.storedPath,
@@ -224,6 +234,7 @@ export class DocumentsService {
               transferId: dto.transferId ?? null,
               movementId: dto.movementId ?? null,
               custodyId: dto.custodyId ?? null,
+              supplierId: dto.supplierId ?? null,
               proofType: dto.proofType ?? null,
               originalName,
               storedPath: saved.storedPath,
@@ -255,6 +266,7 @@ export class DocumentsService {
     if (filter.transferId) where.transferId = filter.transferId;
     if (filter.movementId) where.movementId = filter.movementId;
     if (filter.custodyId) where.custodyId = filter.custodyId;
+    if (filter.supplierId) where.supplierId = filter.supplierId;
     if (filter.proofType) where.proofType = filter.proofType;
 
     // Almaceneros solo ven documentos no confidenciales o documentos vinculados a compras de sus almacenes asignados
@@ -383,6 +395,30 @@ export class DocumentsService {
     return {
       id: doc.id,
       purchaseId,
+      deleted: true,
+    };
+  }
+
+  // Eliminar adjunto validando pertenencia a un proveedor especifico
+  async removeSupplierAttachment(supplierId: string, attachmentId: string) {
+    const doc = await this.prisma.documentAttachment.findUnique({
+      where: { id: attachmentId },
+    });
+
+    if (!doc || doc.supplierId !== supplierId) {
+      throw new NotFoundException(
+        'Adjunto no encontrado para el proveedor especificado',
+      );
+    }
+
+    await this.storageService.deleteFile(doc.storedPath);
+    await this.prisma.documentAttachment.delete({
+      where: { id: attachmentId },
+    });
+
+    return {
+      id: doc.id,
+      supplierId,
       deleted: true,
     };
   }
