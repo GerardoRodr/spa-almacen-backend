@@ -12,19 +12,19 @@ Este modulo proporciona almacenamiento seguro en disco local para evidencias fis
 - **Validacion Estricta de Mime-Type y Cabecera Magica:**
   - Tipos permitidos en endpoints de evidencias: `image/jpeg`, `image/png`, `image/webp`, `application/pdf`. Tamano maximo por archivo: 10 MB para fotografias e imagenes, 15 MB para expedientes tecnicos y facturas PDF (verificados contra cabecera `%PDF-`).
 - **Almacenamiento Organizado y Proteccion contra Path Traversal:**
-  - Los archivos se almacenan bajo el directorio configurado en la variable de entorno `UPLOAD_DIR` (por defecto `./uploads`), organizados por categoria y fecha (`purchases/YYYY/MM/`, `transfers/YYYY/MM/`, `movements/YYYY/MM/`, `custody/YYYY/MM/`, `general/YYYY/MM/`) y en el subdirectorio dedicado `s10/` para archivos de presupuesto S10 (`.csv`/`.txt`).
+  - Los archivos se almacenan bajo el directorio configurado en la variable de entorno `UPLOAD_DIR` (por defecto `./uploads`), organizados por categoria y fecha (`purchases/YYYY/MM/`, `transfers/YYYY/MM/`, `movements/YYYY/MM/`, `custody/YYYY/MM/`, `suppliers/YYYY/MM/`, `general/YYYY/MM/`) y en el subdirectorio dedicado `s10/` para archivos de presupuesto S10 (`.csv`/`.txt`).
   - `StorageService.getAbsoluteFilePath` valida que toda ruta resuelta permanezca estrictamente dentro de `UPLOAD_DIR`.
 
 - **Ruta Base:** `/api/v1/documents`
-- **Entidades Vinculadas:** `DocumentAttachment`, `Purchase`, `Transfer`, `Movement`, `ToolCustody`, `Project`
-- **Servicios Exportados:** `DocumentsService`, `StorageService` (exportados por `DocumentsModule` para consumo de `PurchasesModule` y `ProjectsModule`)
+- **Entidades Vinculadas:** `DocumentAttachment`, `Purchase`, `Transfer`, `Movement`, `ToolCustody`, `Supplier`, `Project`
+- **Servicios Exportados:** `DocumentsService`, `StorageService` (exportados por `DocumentsModule` para consumo de `PurchasesModule`, `SuppliersModule` y `ProjectsModule`)
 
 ---
 
 ## 2. Endpoints
 
 ### 2.1 Cargar Archivo o Evidencia Individual (Upload)
-Permite subir un archivo binario y asociarlo opcionalmente a una compra, transferencia, movimiento o prestamo de herramienta.
+Permite subir un archivo binario y asociarlo opcionalmente a una compra, transferencia, movimiento, prestamo de herramienta o proveedor.
 
 - **Metodo:** `POST`
 - **Ruta:** `/api/v1/documents/upload`
@@ -41,6 +41,7 @@ Permite subir un archivo binario y asociarlo opcionalmente a una compra, transfe
 | `transferId` | UUID | No | Vincular a guia de transferencia. |
 | `movementId` | UUID | No | Vincular a salida de consumo o merma. |
 | `custodyId` | UUID | No | Vincular a vale de custodia o acta de dano. |
+| `supplierId` | UUID | No | Vincular documentos de empresa (ficha RUC, cotizaciones, catalogos) a un proveedor. |
 | `proofType` | string (`DISPATCH` \| `RETURN`) | No | Tipo de evidencia operativa de custodia de herramientas. |
 | `isConfidential` | boolean | No | Si es true, restringe descarga a solo administradores (por defecto: `false`, salvo en compras donde es `true` por defecto). |
 
@@ -98,6 +99,7 @@ Permite subir hasta 10 archivos de forma paralela en una unica transaccion HTTP.
 | `transferId` | UUID | No | Vincular a guia de traslado. |
 | `movementId` | UUID | No | Vincular a salida o merma. |
 | `custodyId` | UUID | No | Vincular a vale de custodia. |
+| `supplierId` | UUID | No | Vincular documentos de empresa al proveedor. |
 | `proofType` | string (`DISPATCH` \| `RETURN`) | No | Clasificacion de la evidencia (entrega o retorno de herramientas). |
 | `isConfidential` | boolean | No | Marca de confidencialidad para administradores. |
 
@@ -166,6 +168,7 @@ Consulta el listado de documentos y evidencias adjuntas con filtros por entidad 
 | `transferId` | UUID | opcional | Filtrar por guia de traslado vinculada. |
 | `movementId` | UUID | opcional | Filtrar por salida de consumo o merma. |
 | `custodyId` | UUID | opcional | Filtrar por vale de custodia o acta de dano. |
+| `supplierId` | UUID | opcional | Filtrar documentos de empresa vinculados a un proveedor. |
 | `proofType` | string (`DISPATCH` \| `RETURN`) | opcional | Filtrar por tipo de evidencia de custodia. |
 | `page` | integer | `1` | Numero de pagina. |
 | `limit` | integer | `20` | Cantidad de registros por pagina (maximo `100`). |
@@ -186,6 +189,7 @@ Consulta el listado de documentos y evidencias adjuntas con filtros por entidad 
       "transferId": "transf-uuid-1",
       "movementId": null,
       "custodyId": null,
+      "supplierId": null,
       "createdAt": "2026-09-23T12:30:00.000Z"
     }
   ],

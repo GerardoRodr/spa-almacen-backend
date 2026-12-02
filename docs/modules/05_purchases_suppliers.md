@@ -16,16 +16,17 @@ Este modulo gestiona el registro de proveedores comerciales (con RUC tributario 
 - **Auditoria de Edicion (`isEdited`) y Preservacion de Adjuntos:** El atributo `Purchase.isEdited` se marca automaticamente en `true` al editar metadatos (`PATCH /purchases/:id`) y en el nuevo comprobante generado por reemplazo atomico (`POST /purchases/:id/replace`), operacion que ademas preserva y reasigna automaticamente todos los registros `DocumentAttachment` desde la factura original hacia la factura de reemplazo.
 - **Recalculo Atomico de CPP:** Por cada bien fisico ingresado (distinto de `ItemType.SERVICE`), se actualiza el `Stock.averageCost` en el almacen de destino y se registra un movimiento inmutable `Movement` de tipo `PURCHASE_ENTRY`.
 - **Restriccion de Seguridad Financiera:** El Cuadro Comparativo de Precios (`GET /purchases/price-comparison`) y la valorizacion formal son exclusivos de `ADMIN` y `MODERATOR`. Para `WAREHOUSE_KEEPER`, `CostMaskingInterceptor` enmascara recursivamente todas las claves financieras en las respuestas del modulo, incluyendo `unitPriceOriginal`, `unitCostBasePEN`, `subtotalPEN`, `igvAmountPEN`, `totalAmountPEN`, `discountValue`, `discountAmountPEN`, `totalSubtotalPEN`, `totalIgvPEN`, `averageCost` y `newWarehouseAverageCost`.
+- **Datos Bancarios, Medio de Pago y Documentos de Empresa de Proveedores (Observacion 3):** Cada proveedor puede registrar su medio de pago habitual (`paymentMethod`), multiples cuentas bancarias (`SupplierBankAccount`) y documentos de empresa (`DocumentAttachment.supplierId` con `isConfidential = false`, como fichas RUC, cotizaciones o catalogos). La consulta y descarga de estos datos bancarios, medios de pago y documentos de empresa esta habilitada para todos los roles (`ADMIN`, `MODERATOR` y `WAREHOUSE_KEEPER`), mientras su creacion, edicion y eliminacion esta restringida exclusivamente a `ADMIN` y `MODERATOR` (`403 Forbidden` si `WAREHOUSE_KEEPER` intenta enviar `paymentMethod` o `bankAccounts` en `POST /suppliers`).
 
 - **Ruta Base:** `/api/v1/purchases` y `/api/v1/suppliers`
-- **Entidades Vinculadas:** `Supplier`, `Purchase`, `PurchaseDetail`, `Warehouse`, `Stock`, `Movement`, `MovementItem`, `DocumentAttachment`
+- **Entidades Vinculadas:** `Supplier`, `SupplierBankAccount`, `Purchase`, `PurchaseDetail`, `Warehouse`, `Stock`, `Movement`, `MovementItem`, `DocumentAttachment`
 
 ---
 
 ## 2. Endpoints de Proveedores (`/api/v1/suppliers`)
 
 ### 2.1 Listar Proveedores
-Retorna la relacion de proveedores comerciales registrados con conteo de facturas emitidas y paginacion.
+Retorna la relacion de proveedores comerciales registrados con sus cuentas bancarias (`bankAccounts`, ordenadas por cuenta principal primero), medio de pago (`paymentMethod`), conteo de facturas emitidas y documentos adjuntos (`_count.purchases`, `_count.documents`), y paginacion.
 
 - **Metodo:** `GET`
 - **Ruta:** `/api/v1/suppliers`
@@ -55,9 +56,25 @@ Retorna la relacion de proveedores comerciales registrados con conteo de factura
       "contactEmail": "ventas@acerosarequipa.com",
       "address": "Av. Enrique Meiggs 297, Callao",
       "notes": "Proveedor homologado para suministros de acero estructural",
+      "paymentMethod": "TRANSFERENCIA BANCARIA",
       "createdAt": "2026-09-20T22:55:00.000Z",
+      "bankAccounts": [
+        {
+          "id": "ba-uuid-1",
+          "supplierId": "sup-uuid-aceros-arequipa",
+          "bankName": "BCP",
+          "accountNumber": "191-2345678-0-90",
+          "cci": "00219100234567809055",
+          "currency": "PEN",
+          "accountType": "CORRIENTE",
+          "isPrimary": true,
+          "createdAt": "2026-09-20T22:55:00.000Z",
+          "updatedAt": "2026-09-20T22:55:00.000Z"
+        }
+      ],
       "_count": {
-        "purchases": 8
+        "purchases": 8,
+        "documents": 2
       }
     }
   ],
@@ -91,6 +108,16 @@ Registra una persona juridica o natural proveedora validando unicidad de RUC (11
 | `contactEmail` | string (email) | No | Correo electronico. |
 | `address` | string | No | Direccion fiscal. |
 | `notes` | string (max 1000) | No | Observaciones sobre cumplimiento, puntualidad o acuerdos. |
+| `paymentMethod` | string (max 80) \| `null` | No | Medio o condicion de pago habitual (ej. `TRANSFERENCIA BANCARIA`). Si `WAREHOUSE_KEEPER` envia este campo, responde `403 Forbidden`. |
+| `bankAccounts` | `SupplierBankAccountDto[]` | No | Lista de cuentas bancarias del proveedor (`bankName`, `accountNumber`, `cci?`, `currency?`, `accountType?`, `isPrimary?`). Si `WAREHOUSE_KEEPER` envia este campo con elementos, responde `403 Forbidden`. |
+
+**Estructura `SupplierBankAccountDto`:**
+- `bankName` (string, max 100, obligatorio): Nombre de la entidad bancaria.
+- `accountNumber` (string, max 50, obligatorio): Numero de cuenta bancaria.
+- `cci` (string, max 30, opcional/nullable): Codigo de cuenta interbancario.
+- `currency` (`PEN` \| `USD`, opcional, por defecto `PEN`): Moneda de la cuenta.
+- `accountType` (string, max 40, opcional/nullable): Tipo de cuenta (`CORRIENTE`, `AHORROS`, `DETRACCIONES`, etc.).
+- `isPrimary` (boolean, opcional): Marca la cuenta principal (el backend garantiza una unica cuenta principal cuando hay elementos).
 
 **Ejemplo de Peticion:**
 ```json
@@ -100,7 +127,18 @@ Registra una persona juridica o natural proveedora validando unicidad de RUC (11
   "contactPhone": "+51 1 5171800",
   "contactEmail": "ventas@acerosarequipa.com",
   "address": "Av. Enrique Meiggs 297, Callao",
-  "notes": "Proveedor homologado para suministros de acero estructural"
+  "notes": "Proveedor homologado para suministros de acero estructural",
+  "paymentMethod": "TRANSFERENCIA BANCARIA",
+  "bankAccounts": [
+    {
+      "bankName": "BCP",
+      "accountNumber": "191-2345678-0-90",
+      "cci": "00219100234567809055",
+      "currency": "PEN",
+      "accountType": "CORRIENTE",
+      "isPrimary": true
+    }
+  ]
 }
 ```
 
@@ -115,8 +153,31 @@ Registra una persona juridica o natural proveedora validando unicidad de RUC (11
   "contactEmail": "ventas@acerosarequipa.com",
   "address": "Av. Enrique Meiggs 297, Callao",
   "notes": "Proveedor homologado para suministros de acero estructural",
+  "paymentMethod": "TRANSFERENCIA BANCARIA",
   "createdAt": "2026-09-23T12:20:00.000Z",
-  "updatedAt": "2026-09-23T12:20:00.000Z"
+  "bankAccounts": [
+    {
+      "id": "ba-uuid-1",
+      "supplierId": "sup-uuid-aceros-arequipa",
+      "bankName": "BCP",
+      "accountNumber": "191-2345678-0-90",
+      "cci": "00219100234567809055",
+      "currency": "PEN",
+      "accountType": "CORRIENTE",
+      "isPrimary": true,
+      "createdAt": "2026-09-23T12:20:00.000Z",
+      "updatedAt": "2026-09-23T12:20:00.000Z"
+    }
+  ]
+}
+```
+
+**403 Forbidden - Almacenero intentando registrar datos financieros:**
+```json
+{
+  "statusCode": 403,
+  "message": "Solo administradores y moderadores pueden registrar cuentas bancarias o medio de pago",
+  "error": "Forbidden"
 }
 ```
 
@@ -132,7 +193,7 @@ Registra una persona juridica o natural proveedora validando unicidad de RUC (11
 ---
 
 ### 2.3 Obtener Detalle de Proveedor por ID
-Consulta la ficha del proveedor junto con sus ultimas 10 compras registradas y el conteo historico.
+Consulta la ficha del proveedor junto con sus cuentas bancarias (`bankAccounts`), documentos de empresa adjuntos (`documents`), sus ultimas 10 compras registradas (`purchases`) y el conteo historico (`_count.purchases`, `_count.documents`). Accesible para todos los roles autenticados.
 
 - **Metodo:** `GET`
 - **Ruta:** `/api/v1/suppliers/:id`
@@ -154,8 +215,34 @@ Consulta la ficha del proveedor junto con sus ultimas 10 compras registradas y e
   "contactEmail": "ventas@acerosarequipa.com",
   "address": "Av. Enrique Meiggs 297, Callao",
   "notes": "Proveedor homologado para suministros de acero estructural",
+  "paymentMethod": "TRANSFERENCIA BANCARIA",
   "createdAt": "2026-09-20T22:55:00.000Z",
-  "updatedAt": "2026-09-20T22:55:00.000Z",
+  "bankAccounts": [
+    {
+      "id": "ba-uuid-1",
+      "supplierId": "sup-uuid-aceros-arequipa",
+      "bankName": "BCP",
+      "accountNumber": "191-2345678-0-90",
+      "cci": "00219100234567809055",
+      "currency": "PEN",
+      "accountType": "CORRIENTE",
+      "isPrimary": true,
+      "createdAt": "2026-09-20T22:55:00.000Z",
+      "updatedAt": "2026-09-20T22:55:00.000Z"
+    }
+  ],
+  "documents": [
+    {
+      "id": "doc-uuid-sup-1",
+      "supplierId": "sup-uuid-aceros-arequipa",
+      "originalName": "ficha_ruc_aceros.pdf",
+      "storedPath": "suppliers/2026/10/uuid-ficha.pdf",
+      "mimeType": "application/pdf",
+      "fileSizeBytes": 215400,
+      "isConfidential": false,
+      "createdAt": "2026-10-05T14:10:00.000Z"
+    }
+  ],
   "purchases": [
     {
       "id": "purch-uuid-1",
@@ -167,7 +254,8 @@ Consulta la ficha del proveedor junto con sus ultimas 10 compras registradas y e
     }
   ],
   "_count": {
-    "purchases": 1
+    "purchases": 1,
+    "documents": 1
   }
 }
 ```
@@ -196,6 +284,8 @@ Modifica los datos generales de un proveedor comercial.
 | `contactEmail` | string (email) | No | Correo electronico. |
 | `address` | string | No | Direccion fiscal. |
 | `notes` | string (max 1000) | No | Observaciones actualizadas del proveedor. |
+| `paymentMethod` | string (max 80) \| `null` | No | Medio o condicion de pago habitual (`null` o cadena vacia lo limpia; omitido conserva el actual). |
+| `bankAccounts` | `SupplierBankAccountDto[]` | No | Lista completa de cuentas bancarias. Cuando viene definido (incluso `[]`), ejecuta un reemplazo transaccional (`prisma.$transaction`) eliminando las cuentas previas en `SupplierBankAccount` e insertando las nuevas con una unica cuenta principal (`isPrimary = true`). Si se omite, conserva las cuentas actuales. |
 
 #### Respuestas
 **200 OK - Actualizado correctamente:**
@@ -208,7 +298,26 @@ Modifica los datos generales de un proveedor comercial.
   "contactEmail": "ventas@acerosarequipa.com",
   "address": "Av. Enrique Meiggs 297, Callao",
   "notes": "Proveedor homologado para suministros de acero estructural",
-  "updatedAt": "2026-09-23T12:22:00.000Z"
+  "paymentMethod": "TRANSFERENCIA BANCARIA",
+  "bankAccounts": [
+    {
+      "id": "ba-uuid-2",
+      "supplierId": "sup-uuid-aceros-arequipa",
+      "bankName": "BBVA",
+      "accountNumber": "0011-0123-0200456789",
+      "cci": "01112300020045678901",
+      "currency": "PEN",
+      "accountType": "CORRIENTE",
+      "isPrimary": true,
+      "createdAt": "2026-09-23T12:22:00.000Z",
+      "updatedAt": "2026-09-23T12:22:00.000Z"
+    }
+  ],
+  "documents": [],
+  "_count": {
+    "purchases": 1,
+    "documents": 0
+  }
 }
 ```
 
@@ -229,7 +338,7 @@ Elimina fisicamente un proveedor comercial duplicado o registrado por error, sie
 #### Reglas de Negocio
 - Valida existencia previa del proveedor (`404 Not Found` si no existe).
 - Valida que el proveedor tenga cero compras asociadas (`_count.purchases === 0`); si posee al menos una compra, rechaza la operacion con `400 Bad Request` indicando reasignar primero sus comprobantes desde el modulo de Compras.
-- Ejecuta eliminacion fisica permanente en base de datos (`prisma.supplier.delete`).
+- Ejecuta eliminacion fisica permanente en base de datos (`prisma.supplier.delete`), eliminando en cascada sus cuentas bancarias (`SupplierBankAccount`) y registros `DocumentAttachment`, y limpia del almacenamiento en disco (`StorageService.deleteFile`) todos los archivos fisicos de adjuntos asociados al proveedor.
 
 #### Respuestas
 **200 OK - Proveedor eliminado:**
@@ -254,6 +363,91 @@ Elimina fisicamente un proveedor comercial duplicado o registrado por error, sie
 {
   "statusCode": 404,
   "message": "Proveedor no encontrado",
+  "error": "Not Found"
+}
+```
+
+---
+
+### 2.6 Adjuntar Documentos de Proveedor
+Carga uno o multiples archivos (fichas RUC, cotizaciones, catalogos o constancias comerciales) vinculados a un proveedor existente. Los archivos se guardan con `isConfidential = false` en `suppliers/YYYY/MM/`, permitiendo su consulta y descarga a todos los roles autenticados.
+
+- **Metodo:** `POST`
+- **Ruta:** `/api/v1/suppliers/:id/attachments`
+- **Acceso:** Protegido (`ADMIN` o `MODERATOR`)
+- **Cabeceras:**
+  - `Authorization: Bearer <accessToken_admin>`
+  - `Content-Type: multipart/form-data`
+
+#### Parametros
+- `id` (URL Path): UUID del proveedor.
+
+#### Parametros Form-Data
+| Campo | Tipo | Obligatorio | Descripcion |
+|---|---|---|---|
+| `files` | Array de Binarios (`File[]`) | Condicional | Hasta 10 archivos PDF (hasta 15 MB) o imagen JPEG, PNG, WebP (hasta 10 MB, comprimidos a WebP con Sharp). |
+| `file` | Binario (`File`) | Condicional | Archivo unico alternativo si no se envia el campo `files`. |
+
+#### Respuestas
+**201 Created - Adjuntos cargados:**
+```json
+[
+  {
+    "id": "doc-uuid-sup-1",
+    "supplierId": "sup-uuid-aceros-arequipa",
+    "originalName": "ficha_ruc_aceros.pdf",
+    "storedPath": "suppliers/2026/10/uuid-ficha.pdf",
+    "mimeType": "application/pdf",
+    "fileSizeBytes": 215400,
+    "isConfidential": false,
+    "createdAt": "2026-10-05T14:10:00.000Z"
+  }
+]
+```
+
+**400 Bad Request - Archivo faltante, formato invalido o limite excedido:**
+```json
+{
+  "statusCode": 400,
+  "message": "Debe proporcionar al menos un archivo para adjuntar al proveedor",
+  "error": "Bad Request"
+}
+```
+
+---
+
+### 2.7 Eliminar Adjunto de Proveedor
+Elimina fisicamente del disco y logicamente de la tabla `DocumentAttachment` un archivo adjunto perteneciente a un proveedor especifico.
+
+- **Metodo:** `DELETE`
+- **Ruta:** `/api/v1/suppliers/:id/attachments/:attachmentId`
+- **Acceso:** Protegido (`ADMIN` o `MODERATOR`)
+- **Cabeceras:**
+  - `Authorization: Bearer <accessToken_admin>`
+
+#### Parametros
+- `id` (URL Path): UUID del proveedor.
+- `attachmentId` (URL Path): UUID del documento adjunto.
+
+#### Reglas de Negocio
+- Valida mediante `DocumentsService.removeSupplierAttachment` que el adjunto exista y pertenezca al proveedor indicado (`doc.supplierId === id`).
+- Borra el archivo fisico en disco (`StorageService.deleteFile`) y elimina el registro de `DocumentAttachment`.
+
+#### Respuestas
+**200 OK - Adjunto eliminado:**
+```json
+{
+  "id": "doc-uuid-sup-1",
+  "supplierId": "sup-uuid-aceros-arequipa",
+  "deleted": true
+}
+```
+
+**404 Not Found - Adjunto no perteneciente al proveedor o inexistente:**
+```json
+{
+  "statusCode": 404,
+  "message": "Adjunto no encontrado para el proveedor especificado",
   "error": "Not Found"
 }
 ```

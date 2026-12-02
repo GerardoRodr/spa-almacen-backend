@@ -103,7 +103,7 @@ Toda la infraestructura se aloja en una unica instancia VPS KVM 2 (100 GB SSD NV
 | **Catalogo Maestro (Crear / Editar / Eliminar SKU)** | **Total (creacion, edicion, confirmacion `baseUnit` y `DELETE /items/:id`)** | Total (creacion, edicion, confirmacion `baseUnit` y `DELETE /items/:id`) | Alta Rapida Descentralizada (SKU automatico, sin edicion ni baja maestra) |
 | **Gestion CRUD de Alias S10 (`ItemAlias` 1:N)** | Total (`GET`, `POST`, `PUT`, `DELETE`) | Total (`GET`, `POST`, `PUT`, `DELETE`) | Acceso Denegado (`403 Forbidden`) |
 | **Visualizacion de Costos, Descuentos, Precios y CPP** | **Visible** | **Visible** | **Bloqueado / Ciego (`CostMaskingInterceptor`)** |
-| **Compras a Proveedores y Adjuntos** | **Total (costos, descuentos, IGV, valorizacion, carga y `DELETE` de adjuntos)** | Total (costos, descuentos, IGV, valorizacion y carga de adjuntos; sin `DELETE` de adjuntos) | Registro operativo en sedes asignadas (recepcion, carga de adjuntos, precio cero y proveedores; cifras ocultas) |
+| **Compras a Proveedores y Adjuntos** | **Total (costos, descuentos, IGV, valorizacion, `paymentMethod`, cuentas bancarias y documentos de proveedor, carga y `DELETE` de adjuntos)** | Total (costos, descuentos, IGV, valorizacion, `paymentMethod`, cuentas bancarias y documentos de proveedor; sin `DELETE` de adjuntos de compras) | Registro operativo en sedes asignadas (recepcion, carga de adjuntos de compras, precio cero y alta basica de proveedores; puede consultar `paymentMethod`, `SupplierBankAccount` y documentos `supplierId` con `isConfidential = false`, pero recibe `403` si intenta registrarlos/editarlos; cifras de costos ocultas) |
 | **Despacho de Transferencias (Fase 1)** | Autorizacion / Auditoria | Autorizacion / Auditoria | Registro Operativo (Almacen Origen) |
 | **Recepcion de Transferencias (Fase 2)** | Auditoria de Discrepancias | Auditoria de Discrepancias | Conteo Fisico y Confirmacion (Almacen Destino) |
 | **Salida por Consumo en Obra** | Auditoria por Partida/Frente | Auditoria por Partida/Frente | Registro Diario de Entrega a Capataces |
@@ -116,7 +116,7 @@ Toda la infraestructura se aloja en una unica instancia VPS KVM 2 (100 GB SSD NV
 
 ---
 
-## 4. Esquema de Base de Datos Definitivo (Prisma ORM v6 - 21 Modelos y 10 Enums)
+## 4. Esquema de Base de Datos Definitivo (Prisma ORM v6 - 22 Modelos y 10 Enums)
 
 ```prisma
 datasource db {
@@ -420,16 +420,37 @@ model ProjectRequirement {
 // --------------------------------------------------------
 
 model Supplier {
-  id           String     @id @default(uuid())
-  taxId        String     @unique // RUC 11 digitos
-  businessName String
-  contactPhone String?
-  contactEmail String?
-  address      String?
-  notes        String?    @db.Text
+  id            String                @id @default(uuid())
+  taxId         String?               @unique // RUC 11 digitos (opcional)
+  businessName  String
+  contactPhone  String?
+  contactEmail  String?
+  address       String?
+  notes         String?               @db.Text
+  paymentMethod String?
 
-  purchases    Purchase[]
-  createdAt    DateTime   @default(now())
+  purchases     Purchase[]
+  bankAccounts  SupplierBankAccount[]
+  documents     DocumentAttachment[]
+  createdAt     DateTime              @default(now())
+}
+
+model SupplierBankAccount {
+  id            String   @id @default(uuid())
+  supplierId    String
+  bankName      String
+  accountNumber String
+  cci           String?
+  currency      Currency @default(PEN)
+  accountType   String?
+  isPrimary     Boolean  @default(false)
+
+  supplier      Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([supplierId])
 }
 
 model Purchase {
@@ -675,6 +696,7 @@ model DocumentAttachment {
   transferId     String?
   movementId     String?
   custodyId      String?
+  supplierId     String?
   proofType      String?      // DISPATCH | RETURN
 
   originalName   String
@@ -687,6 +709,7 @@ model DocumentAttachment {
   transfer       Transfer?    @relation(fields: [transferId], references: [id], onDelete: Cascade)
   movement       Movement?    @relation(fields: [movementId], references: [id], onDelete: Cascade)
   custody        ToolCustody? @relation(fields: [custodyId], references: [id], onDelete: Cascade)
+  supplier       Supplier?    @relation(fields: [supplierId], references: [id], onDelete: Cascade)
 
   createdAt      DateTime     @default(now())
 
@@ -694,6 +717,7 @@ model DocumentAttachment {
   @@index([transferId])
   @@index([movementId])
   @@index([custodyId])
+  @@index([supplierId])
 }
 
 // --------------------------------------------------------
@@ -797,11 +821,13 @@ Todos los endpoints estan protegidos por defecto con `JwtAuthGuard` (salvo rutas
 - `DELETE /measurement-units/:id`               -> [ADMIN, MODERATOR] Eliminar fisicamente o desactivar unidad en uso.
 
 ### 5.4. Compras y Proveedores
-- `GET    /suppliers`                           -> Listado y busqueda de proveedores con ordenamiento (`sortBy`, `sortDir`, incluido `purchasesCount`).
-- `POST   /suppliers`                           -> [ADMIN, MODERATOR, WAREHOUSE_KEEPER] Registro de proveedor.
-- `GET    /suppliers/:id`                       -> Detalle de proveedor.
-- `PUT    /suppliers/:id`                       -> [ADMIN, MODERATOR] Actualizacion de proveedor.
-- `DELETE /suppliers/:id`                       -> [ADMIN, MODERATOR] Eliminacion fisica de proveedor duplicado sin compras asociadas (rechaza con 400 si posee compras).
+- `GET    /suppliers`                           -> Listado y busqueda de proveedores con `bankAccounts`, `paymentMethod`, `_count.documents` y ordenamiento (`sortBy`, `sortDir`, incluido `purchasesCount`).
+- `POST   /suppliers`                           -> [ADMIN, MODERATOR, WAREHOUSE_KEEPER] Registro de proveedor (incluye `paymentMethod` y `bankAccounts` exclusivamente para `ADMIN`/`MODERATOR`; `403` si `WAREHOUSE_KEEPER` envia datos financieros).
+- `GET    /suppliers/:id`                       -> Detalle de proveedor incluyendo `bankAccounts`, `documents` (`isConfidential = false`), `purchases` y `_count`.
+- `PUT    /suppliers/:id`                       -> [ADMIN, MODERATOR] Actualizacion de proveedor (incluye `paymentMethod` y reemplazo transaccional de `bankAccounts`).
+- `DELETE /suppliers/:id`                       -> [ADMIN, MODERATOR] Eliminacion fisica de proveedor duplicado sin compras asociadas y limpieza en disco de sus adjuntos (rechaza con 400 si posee compras).
+- `POST   /suppliers/:id/attachments`           -> [ADMIN, MODERATOR] Carga de documentos de empresa del proveedor (`isConfidential = false`, carpeta `suppliers/YYYY/MM/`).
+- `DELETE /suppliers/:id/attachments/:attachmentId` -> [ADMIN, MODERATOR] Eliminacion fisica en disco y logica en `DocumentAttachment` de un adjunto del proveedor.
 - `GET    /purchases`                           -> [ADMIN, MODERATOR, WAREHOUSE_KEEPER] Historial de compras con filtros `voidFilter` (`ACTIVE_ONLY`, `ALL`, `VOIDED_ONLY`), `includeReverted`, `onlyEdited`, `approximateAmount` (orden por cercania al monto con minimo 10 registros, ignorado para almaceneros) y bloques `summary` (filtrado) y `globalSummary` (estable por sede) calculados via `aggregate` (almacenero restringido a sus sedes y montos enmascarados).
 - `GET    /purchases/price-comparison`          -> [ADMIN, MODERATOR] Cuadro comparativo de precios historicos por insumo (incluye descuentos, lote y caducidad).
 - `POST   /purchases`                           -> [ADMIN, MODERATOR, WAREHOUSE_KEEPER] Registro de compra con descuentos comerciales por linea (NIC 2), `lotNumber`/`expirationDate`, validacion `exchangeRate > 0` en USD y recalculo atomico de CPP (excluye `SERVICE` de Stock/CPP/Kardex).

@@ -365,7 +365,7 @@ Un almacen de obra (`PROJECT_SITE`) se liquida formalmente (`isActive = false`, 
 ### 8.1. Rol `ADMIN` (Arquitecto / Residente General / Jefe de Logistica)
 - Acceso irrestricto a todos los almacenes desde el selector de obra.
 - Visibilidad completa de precios unitarios, descuentos, subtotal, IGV, CPP, valorizaciones y presupuesto S10.
-- Aprobacion de ajustes de inventario, bajas de herramientas, creacion/edicion de SKUs, gestion CRUD de Alias S10, vinculacion/cambio de almacenes en proyectos y liquidacion de obras.
+- Aprobacion de ajustes de inventario, bajas de herramientas, creacion/edicion de SKUs, gestion CRUD de Alias S10, vinculacion/cambio de almacenes en proyectos, gestion de datos financieros/bancarios (`SupplierBankAccount`, `paymentMethod`) y documentos de empresa de proveedores (`POST/DELETE /api/v1/suppliers/:id/attachments`), y liquidacion de obras.
 - Generacion, descarga y eliminacion de copias de seguridad de la base de datos (.sql/.tar.gz).
 - **Facultades Exclusivas de `ADMIN` (bloqueadas para `MODERATOR` y `WAREHOUSE_KEEPER` con `403 Forbidden`):**
   - Administracion total de usuarios (`/api/v1/users`: listado, alta, edicion, cambio de roles y asignacion de sedes).
@@ -377,6 +377,7 @@ Un almacen de obra (`PROJECT_SITE`) se liquida formalmente (`isActive = false`, 
   - Bypass global e irrestricto a todos los almacenes del sistema en `WarehouseAccessGuard` y `WarehousesService`.
   - Visibilidad financiera completa de costos unitarios, descuentos, precios, valorizaciones, CPP y comparativa de compras (`CostMaskingInterceptor` no enmascara costos).
   - Gestion de proyectos S10 (carga/descarga/eliminacion de CSV S10, vinculacion/cambio de almacen `PROJECT_SITE`, reservas de stock y liquidacion), CRUD completo de Alias S10 (`ItemAlias`), catalogos maestros (incluida eliminacion/desactivacion segura de items mediante `DELETE /items/:id` con stock en cero), clasificaciones y unidades de medida.
+  - Gestion integral de proveedores: registro y edicion de medio de pago (`paymentMethod`), cuentas bancarias (`SupplierBankAccount`) y carga/eliminacion de documentos de empresa (`POST/DELETE /api/v1/suppliers/:id/attachments`), ademas de eliminacion fisica de proveedores duplicados sin compras (`DELETE /api/v1/suppliers/:id`).
   - Generacion, descarga y eliminacion de copias de seguridad de PostgreSQL.
   - Aprobacion de ajustes de inventario fisico en Kardex, valorizacion de compras y descarga de documentos confidenciales.
 - **Restricciones Estrictas de `MODERATOR` (`403 Forbidden`):**
@@ -391,7 +392,10 @@ Un almacen de obra (`PROJECT_SITE`) se liquida formalmente (`isActive = false`, 
     - Valorizaciones y comparativas: `inventoryValuationPEN`, `suppliesValuationPEN`, `toolsInvestmentPEN`, `minUnitCostPEN`, `maxUnitCostPEN`, `currentWeightedAverageCostPEN`, `s10UnitPrice`, `minHistoricalUnitCost`, `weightedAverageCost`, `s10BudgetUnitPrice`.
     - Totales presupuestales y KPIs monetarios S10: `s10TotalBudget`, `s10MaterialsBudget`, `s10EquipmentBudget`, `s10LaborBudget`, `s10SubcontractsBudget`, `totalBudgetPEN`, `materialsBudgetPEN`, `equipmentBudgetPEN`, `laborBudgetPEN`, `subcontractsBudgetPEN`, `totalDeficitEstimatedCostPEN`.
   - Se preservan metadatos, fechas y cantidades operativas (`physicalQty`, `reservedQty`, `loanedQty`, `s10Location`, `s10Ubigeo`, `s10BudgetDate`, `totalRequiredItemsCount`, `requiredQty`, `allocatedQty`, `consumedQty`, `purchaseDeficit`).
-- **Acceso Acotado a Documentos:** Puede adjuntar y consultar comprobantes o evidencias vinculados a compras de sus almacenes asignados; cualquier documento confidencial de otra sede o ajeno a sus compras asignadas retorna `403 Forbidden`.
+- **Datos Bancarios, Medio de Pago y Documentos de Proveedores (Observacion 3):**
+  - A diferencia de los costos de compras, las cuentas bancarias (`SupplierBankAccount`), el medio de pago (`paymentMethod`) y los documentos de empresa de proveedores (`DocumentAttachment` con `supplierId` e `isConfidential = false`) son visibles y descargables para todos los roles autenticados (`ADMIN`, `MODERATOR` y `WAREHOUSE_KEEPER`).
+  - La creacion, edicion y eliminacion de estos datos financieros y documentos de proveedor esta restringida exclusivamente a `ADMIN` y `MODERATOR`: si `WAREHOUSE_KEEPER` envia `paymentMethod` o `bankAccounts` en `POST /api/v1/suppliers`, recibe `403 Forbidden`, y los endpoints `PUT /api/v1/suppliers/:id`, `POST /api/v1/suppliers/:id/attachments` y `DELETE /api/v1/suppliers/:id/attachments/:attachmentId` estan bloqueados con `403 Forbidden`.
+- **Acceso Acotado a Documentos:** Puede adjuntar y consultar comprobantes o evidencias vinculados a compras de sus almacenes asignados, asi como consultar y descargar documentos no confidenciales de proveedores (`isConfidential = false`); cualquier documento confidencial de otra sede o ajeno a sus compras asignadas retorna `403 Forbidden`.
 - Operatividad touch en caseta: recepcion de compras y transferencias, salidas por consumo a capataces, vales de herramientas, jornadas de maquinaria y conteo de inventario.
 
 ---
