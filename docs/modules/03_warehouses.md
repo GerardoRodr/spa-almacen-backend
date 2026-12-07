@@ -255,7 +255,7 @@ Aplica `CostMaskingInterceptor` para proteger costos financieros ante usuarios d
 #### Parametros
 - `id` (URL Path): UUID del almacen.
 - `search` (Query Param, opcional): Termino de texto para filtrar por SKU o nombre de item.
-- `type` (Query Param, opcional): `CONSUMABLE`, `TOOL`, `EQUIPMENT`, `MACHINERY` o `SERVICE`.
+- `type` (Query Param, opcional): `CONSUMABLE`, `TOOL`, `EQUIPMENT`, `MACHINERY`, `SERVICE` o `LABOR`.
 
 **Ejemplo de URL con filtros:**
 ```http
@@ -312,7 +312,7 @@ GET /api/v1/warehouses/44444444-4444-4444-4444-444444444444/stock?search=cemento
 ---
 
 ### 2.7 Consultar Alertas de Stock Minimo
-Determina y lista de manera reactiva todos los insumos cuyo stock fisico (`physicalQty`) es menor o igual al umbral minimo configurado (`minStockAlert`), indicando la cantidad faltante para reposicion inmediata.
+Determina y lista de manera reactiva todos los insumos fisicos activos (excluye `SERVICE` y `LABOR`) cuyo stock fisico (`physicalQty`) es menor o igual al umbral minimo configurado (`minStockAlert`), indicando la cantidad faltante para reposicion inmediata.
 
 - **Metodo:** `GET`
 - **Ruta:** `/api/v1/warehouses/:id/alerts`

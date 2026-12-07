@@ -1,12 +1,13 @@
 # Modulo 04 - Catalogo de Items y Alias S10 (Items)
 
 ## 1. Descripcion General
-El modulo de catalogo maestro centraliza el inventario corporativo de insumos, activos y servicios divididos en cinco categorias (`ItemType`):
-- **Consumibles (`CONSUMABLE`):** Materiales directos que se consumen y extinguen fisicamente en la ejecucion de las partidas de obra (cemento, acero corrugado, arena, tuberias, aditivos).
+El modulo de catalogo maestro centraliza el inventario corporativo de insumos, activos, servicios y mano de obra divididos en seis categorias (`ItemType`):
+- **Materiales (`CONSUMABLE`):** Materiales directos que se consumen y extinguen fisicamente en la ejecucion de las partidas de obra (cemento, acero corrugado, arena, tuberias, aditivos).
 - **Herramientas Menores (`TOOL`):** Herramientas manuales no consumibles sujetas a custodia y prestamo diario a operarios (palas, carretillas buggies, picos, combos).
 - **Equipos y Herramientas de Poder (`EQUIPMENT`):** Bienes patrimoniales sujetos a custodia, serial y retorno calificado a caseta (rotomartillos, teodolitos, amoladoras, niveles laser).
 - **Maquinaria Pesada (`MACHINERY`):** Equipos mayores autopropulsados o de linea amarilla/blanca controlados mediante turnos de operacion y medidores (`meterType`: `HOUR_METER` para horometros en horas o `KILOMETER` para odometros en kilometros).
 - **Servicios (`SERVICE`):** Partidas intangibles o servicios de terceros (fletes, calibraciones, ensayos, mantenimientos externos) que no generan existencias fisicas en almacen (`initialStock` no permitido) y quedan excluidos de las alertas de stock critico.
+- **Mano de obra (`LABOR`):** Jornales, cuadrillas o conceptos de mano de obra facturables en compras que no generan existencias fisicas en almacen (`initialStock` no permitido) y quedan excluidos de las alertas de stock critico.
 
 ### Atributos Clave del Modelo `Item`
 Ademas de los datos maestros basicos (`sku`, `name`, `description`, `baseUnit`, `type`, `meterType`, `minStockAlert`), el modelo `Item` incorpora:
@@ -41,11 +42,11 @@ Por defecto retorna unicamente items activos (`isActive: true`), salvo que se en
 | `page` | integer | `1` | Numero de pagina actual (minimo `1`). |
 | `limit` | integer | `20` | Cantidad de registros por pagina (minimo `1`). |
 | `search` | string | opcional | Busqueda insensible a mayusculas en `sku`, `name` o `description`. Cadenas vacias se sanean a `undefined`. |
-| `type` | `CONSUMABLE` \| `TOOL` \| `EQUIPMENT` \| `MACHINERY` \| `SERVICE` | opcional | Filtro por clasificacion del item. Valores vacios o `'ALL'` se sanean a `undefined`. |
+| `type` | `CONSUMABLE` \| `TOOL` \| `EQUIPMENT` \| `MACHINERY` \| `SERVICE` \| `LABOR` | opcional | Filtro por clasificacion del item. Valores vacios o `'ALL'` se sanean a `undefined`. |
 | `categoryId` | string (UUID) | opcional | Filtro por clasificacion personalizada asignada. Valores vacios o `'ALL'` se sanean a `undefined`. |
 | `isPerishable` | boolean (`true` \| `false`) | opcional | Filtrar insumos perecibles o no perecibles (acepta `true`/`false`, `1`/`0`). |
 | `includeInactive` | boolean (`true` \| `false`) | `false` | Si es `true`, incluye items desactivados logicamente (`isActive: false`). Si se omite o es `false`, filtra `isActive: true`. |
-| `lowStockOnly` | boolean (`true` \| `false`) | `false` | Si es `true`, retorna unicamente items activos (`isActive = true`), distintos de `SERVICE` (`type != 'SERVICE'`) y con `minStockAlert > 0` que cumplan stock fisico menor o igual al umbral minimo (`physicalQty <= minStockAlert` en `warehouseId`, o `SUM(physicalQty) <= minStockAlert` consolidado si no se indica sede). |
+| `lowStockOnly` | boolean (`true` \| `false`) | `false` | Si es `true`, retorna unicamente items activos (`isActive = true`), distintos de `SERVICE` y `LABOR` (`type NOT IN ('SERVICE', 'LABOR')`) y con `minStockAlert > 0` que cumplan stock fisico menor o igual al umbral minimo (`physicalQty <= minStockAlert` en `warehouseId`, o `SUM(physicalQty) <= minStockAlert` consolidado si no se indica sede). |
 | `warehouseId` | string (UUID) | opcional | Almacen de referencia evaluado cuando `lowStockOnly=true`. Valores vacios o `'ALL'` se sanean a `undefined`. |
 
 **Ejemplo de Peticion:**
@@ -111,7 +112,7 @@ GET /api/v1/items?page=1&limit=10&search=fierro&type=CONSUMABLE&isPerishable=fal
 ---
 
 ### 2.2 Previsualizar Siguiente SKU Sugerido
-Calcula y retorna el siguiente codigo correlativo disponible para un tipo de item dado (`MAT`, `HER`, `EQU`, `MAQ`, `SER`) sin avanzar la secuencia en `DocumentSequence`.
+Calcula y retorna el siguiente codigo correlativo disponible para un tipo de item dado (`MAT`, `HER`, `EQU`, `MAQ`, `SER`, `MDO`) sin avanzar la secuencia en `DocumentSequence`.
 
 - **Metodo:** `GET`
 - **Ruta:** `/api/v1/items/next-sku`
@@ -122,14 +123,15 @@ Calcula y retorna el siguiente codigo correlativo disponible para un tipo de ite
 #### Parametros Query
 | Parametro | Tipo | Por Defecto | Descripcion |
 |---|---|---|---|
-| `type` | `CONSUMABLE` \| `TOOL` \| `EQUIPMENT` \| `MACHINERY` \| `SERVICE` | `CONSUMABLE` | Clasificacion del recurso para determinar el prefijo. |
+| `type` | `CONSUMABLE` \| `TOOL` \| `EQUIPMENT` \| `MACHINERY` \| `SERVICE` \| `LABOR` | `CONSUMABLE` | Clasificacion del recurso para determinar el prefijo. |
 
 **Prefijos Estandarizados (`ITEM_TYPE_PREFIX`):**
-- `CONSUMABLE` -> `MAT-XXXX` (Materiales e insumos directos)
+- `CONSUMABLE` -> `MAT-XXXX` (Materiales)
 - `TOOL` -> `HER-XXXX` (Herramientas menores)
 - `EQUIPMENT` -> `EQU-XXXX` (Equipos y herramientas de poder)
 - `MACHINERY` -> `MAQ-XXXX` (Maquinaria pesada o equipos con medidor)
 - `SERVICE` -> `SER-XXXX` (Servicios sin existencia fisica)
+- `LABOR` -> `MDO-XXXX` (Mano de obra sin existencia fisica)
 
 **Ejemplo de Peticion:**
 ```http
@@ -148,7 +150,7 @@ GET /api/v1/items/next-sku?type=SERVICE
 ---
 
 ### 2.3 Registrar Nuevo Item en Catalogo Maestro (con Stock Inicial Opcional)
-Crea un nuevo SKU corporativo oficial. Habilitado para `ADMIN`, `MODERATOR` y `WAREHOUSE_KEEPER` para agilizar el ingreso en obra. Permite la autogeneracion de SKU y el registro atomico de stock fisico inicial en un almacen o caseta (excepto para items de tipo `SERVICE`).
+Crea un nuevo SKU corporativo oficial. Habilitado para `ADMIN`, `MODERATOR` y `WAREHOUSE_KEEPER` para agilizar el ingreso en obra. Permite la autogeneracion de SKU y el registro atomico de stock fisico inicial en un almacen o caseta (excepto para items de tipo `SERVICE` y `LABOR`).
 
 - **Metodo:** `POST`
 - **Ruta:** `/api/v1/items`
@@ -164,14 +166,14 @@ Crea un nuevo SKU corporativo oficial. Habilitado para `ADMIN`, `MODERATOR` y `W
 | `name` | string | Si | Nombre formal del producto, herramienta o servicio. |
 | `description` | string | No | Ficha o especificacion tecnica resumida. |
 | `baseUnit` | string | Si | Unidad de medida base de control (normalizada a mayusculas; ej. `UND`, `KG`, `M3`, `BOLSA`, `VAR`, `GLB`). |
-| `type` | `CONSUMABLE` \| `TOOL` \| `EQUIPMENT` \| `MACHINERY` \| `SERVICE` | Si | Clasificacion contable y operativa. |
+| `type` | `CONSUMABLE` \| `TOOL` \| `EQUIPMENT` \| `MACHINERY` \| `SERVICE` \| `LABOR` | Si | Clasificacion contable y operativa. |
 | `meterType` | `HOUR_METER` \| `KILOMETER` \| `null` | No | Tipo de medidor operativo (solo aplica cuando `type` es `MACHINERY`; por defecto `HOUR_METER`; `null` para otros tipos). |
 | `categoryId` | string (UUID) \| `null` | No | Identificador UUID de la clasificacion personalizada asignada. |
-| `isPerishable` | boolean | No | Indica si el insumo es perecible y sujeto a caducidad (por defecto: `false`). |
-| `trackLot` | boolean | No | Indica si el insumo requiere registrar numero de lote en compras (por defecto: `false`). |
-| `trackExpiration` | boolean | No | Indica si el insumo requiere registrar fecha de caducidad en compras (por defecto: `false`). |
-| `minStockAlert` | number | No | Cantidad minima para alerta de reposicion (por defecto: `0`, minimo `0`). |
-| `initialStock` | object (`InitialStockOnCreateDto`) | No | Sub-objeto para asentar inventario fisico inicial en una sola transaccion atomica. Prohibido cuando `type` es `SERVICE`. |
+| `isPerishable` | boolean | No | Indica si el insumo es perecible y sujeto a caducidad (por defecto: `false`; forzado a `false` para `SERVICE` y `LABOR`). |
+| `trackLot` | boolean | No | Indica si el insumo requiere registrar numero de lote en compras (por defecto: `false`; forzado a `false` para `SERVICE` y `LABOR`). |
+| `trackExpiration` | boolean | No | Indica si el insumo requiere registrar fecha de caducidad en compras (por defecto: `false`; forzado a `false` para `SERVICE` y `LABOR`). |
+| `minStockAlert` | number | No | Cantidad minima para alerta de reposicion (por defecto: `0`, minimo `0`; forzado a `0` para `SERVICE` y `LABOR`). |
+| `initialStock` | object (`InitialStockOnCreateDto`) | No | Sub-objeto para asentar inventario fisico inicial en una sola transaccion atomica. Prohibido cuando `type` es `SERVICE` o `LABOR`. |
 
 #### Estructura de `initialStock` (`InitialStockOnCreateDto`)
 | Campo | Tipo | Obligatorio | Descripcion |
@@ -182,7 +184,7 @@ Crea un nuevo SKU corporativo oficial. Habilitado para `ADMIN`, `MODERATOR` y `W
 | `observation` | string | No | Observacion o sustento de la toma fisica inicial (max 500 caracteres). |
 
 **Reglas de Negocio en Alta de Item:**
-1. **Restriccion para `SERVICE`:** Si `type` es `SERVICE` y se envia `initialStock` con `quantity > 0`, el backend rechaza la solicitud con `400 Bad Request` (`"Los insumos de tipo SERVICIO no generan existencias fisicas en almacen"`).
+1. **Restriccion para `SERVICE` y `LABOR`:** Si `type` es `SERVICE` o `LABOR` y se envia `initialStock` con `quantity > 0`, el backend rechaza la solicitud con `400 Bad Request` (`"Los insumos de tipo SERVICIO o MANO DE OBRA no generan existencias fisicas en almacen"`). Asimismo, los atributos de stock/trazabilidad (`minStockAlert`, `isPerishable`, `trackLot`, `trackExpiration`) se normalizan a `0` / `false`.
 2. **Validacion y Auto-registro de Unidad Base (`baseUnit`):** Si `baseUnit` existe en `MeasurementUnit` con `isActive: false`, rechaza con `400 Bad Request`. Si no existe aun en el catalogo maestro, se crea automaticamente como unidad activa (`isActive: true`).
 3. **Control de Acceso a Sede:** Si un `WAREHOUSE_KEEPER` envia `initialStock`, se valida que tenga asignacion formal al `warehouseId` receptor en `UserWarehouse`. De lo contrario, se rechaza con `400 Bad Request` (`"No tiene permisos para ingresar stock en el almacen seleccionado"`).
 4. **Ocultamiento de Costos (Costo Ciego):** Para `WAREHOUSE_KEEPER`, el costo unitario se fija obligatoriamente en `0.00` y `CostMaskingInterceptor` enmascara los campos de costo financiero.
@@ -251,11 +253,11 @@ Crea un nuevo SKU corporativo oficial. Habilitado para `ADMIN`, `MODERATOR` y `W
 }
 ```
 
-**400 Bad Request - Intento de registrar stock inicial en item de tipo `SERVICE`:**
+**400 Bad Request - Intento de registrar stock inicial en item de tipo `SERVICE` o `LABOR`:**
 ```json
 {
   "statusCode": 400,
-  "message": "Los insumos de tipo SERVICIO no generan existencias fisicas en almacen",
+  "message": "Los insumos de tipo SERVICIO o MANO DE OBRA no generan existencias fisicas en almacen",
   "error": "Bad Request"
 }
 ```
@@ -544,7 +546,7 @@ Modifica datos descriptivos, unidad base, limite de alerta o habilitacion operat
 | `description` | string | No | Descripcion tecnica. |
 | `baseUnit` | string | No | Unidad base (normalizada a mayusculas). Se valida contra el catalogo de `MeasurementUnit`. |
 | `confirmUnitChange` | boolean | No | Bandera de doble confirmacion explicita requerida para cambiar `baseUnit` si el insumo ya cuenta con transacciones o existencias activas. |
-| `type` | `CONSUMABLE` \| `TOOL` \| `EQUIPMENT` \| `MACHINERY` \| `SERVICE` | No | Clasificacion del item. |
+| `type` | `CONSUMABLE` \| `TOOL` \| `EQUIPMENT` \| `MACHINERY` \| `SERVICE` \| `LABOR` | No | Clasificacion del item. Si es `SERVICE` o `LABOR`, normaliza `minStockAlert: 0`, `isPerishable: false`, `trackLot: false` y `trackExpiration: false`. |
 | `meterType` | `HOUR_METER` \| `KILOMETER` \| `null` | No | Tipo de medidor para maquinaria (`HOUR_METER` o `KILOMETER`). Si el item no es `MACHINERY`, el sistema lo limpia a `null`. |
 | `categoryId` | string (UUID) \| `null` | No | Clasificacion personalizada asignada o `null` para desvincular. |
 | `isPerishable` | boolean | No | Indicador de material perecible. |

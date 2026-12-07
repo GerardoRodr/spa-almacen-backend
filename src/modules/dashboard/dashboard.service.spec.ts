@@ -208,7 +208,10 @@ describe('DashboardService', () => {
         expect.objectContaining({
           where: {
             warehouseId: 'wh-1',
-            item: { isActive: true, type: { not: ItemType.SERVICE } },
+            item: {
+              isActive: true,
+              type: { notIn: [ItemType.SERVICE, ItemType.LABOR] },
+            },
           },
         }),
       );

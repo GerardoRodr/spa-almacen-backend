@@ -14,7 +14,10 @@ import {
   TransferStatus,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service.js';
-import { SequenceGeneratorService } from '../../common/services/sequence-generator.service.js';
+import {
+  SequenceGeneratorService,
+  isNonStockItemType,
+} from '../../common/services/sequence-generator.service.js';
 import { CreateItemDto } from './dto/create-item.dto.js';
 import { UpdateItemDto } from './dto/update-item.dto.js';
 import { ItemFilterDto } from './dto/item-filter.dto.js';
@@ -107,7 +110,7 @@ export class ItemsService {
             JOIN "Item" i ON s."itemId" = i."id"
             WHERE s."warehouseId" = ${filter.warehouseId}
               AND i."isActive" = true
-              AND i."type" != 'SERVICE'
+              AND i."type" NOT IN ('SERVICE', 'LABOR')
               AND i."minStockAlert" > 0
               AND s."physicalQty" <= i."minStockAlert"
           `
@@ -116,7 +119,7 @@ export class ItemsService {
             FROM "Stock" s
             JOIN "Item" i ON s."itemId" = i."id"
             WHERE i."isActive" = true
-              AND i."type" != 'SERVICE'
+              AND i."type" NOT IN ('SERVICE', 'LABOR')
               AND i."minStockAlert" > 0
             GROUP BY s."itemId", i."minStockAlert"
             HAVING SUM(s."physicalQty") <= i."minStockAlert"
@@ -228,9 +231,10 @@ export class ItemsService {
           ? (dto.meterType ?? MeterType.HOUR_METER)
           : null;
 
-      if (dto.type === ItemType.SERVICE && dto.initialStock && dto.initialStock.quantity > 0) {
+      const isNonStock = isNonStockItemType(dto.type);
+      if (isNonStock && dto.initialStock && dto.initialStock.quantity > 0) {
         throw new BadRequestException(
-          'Los insumos de tipo SERVICIO no generan existencias fisicas en almacen',
+          'Los insumos de tipo SERVICIO o MANO DE OBRA no generan existencias fisicas en almacen',
         );
       }
 
@@ -242,10 +246,10 @@ export class ItemsService {
           baseUnit: formattedBaseUnit,
           type: dto.type,
           meterType: resolvedMeterType,
-          minStockAlert: dto.minStockAlert ?? 0,
-          isPerishable: dto.isPerishable ?? false,
-          trackLot: dto.trackLot ?? false,
-          trackExpiration: dto.trackExpiration ?? false,
+          minStockAlert: isNonStock ? 0 : (dto.minStockAlert ?? 0),
+          isPerishable: isNonStock ? false : (dto.isPerishable ?? false),
+          trackLot: isNonStock ? false : (dto.trackLot ?? false),
+          trackExpiration: isNonStock ? false : (dto.trackExpiration ?? false),
           categoryId: dto.categoryId ?? null,
         },
         include: {
@@ -662,6 +666,7 @@ export class ItemsService {
     }
 
     const effectiveType = dto.type ?? currentItem.type;
+    const isNonStock = isNonStockItemType(effectiveType);
     let resolvedMeterType: MeterType | null | undefined = undefined;
     if (effectiveType !== ItemType.MACHINERY) {
       resolvedMeterType = null;
@@ -680,10 +685,10 @@ export class ItemsService {
         baseUnit: formattedBaseUnit,
         type: dto.type,
         meterType: resolvedMeterType,
-        minStockAlert: dto.minStockAlert,
-        isPerishable: dto.isPerishable,
-        trackLot: dto.trackLot,
-        trackExpiration: dto.trackExpiration,
+        minStockAlert: isNonStock ? 0 : dto.minStockAlert,
+        isPerishable: isNonStock ? false : dto.isPerishable,
+        trackLot: isNonStock ? false : dto.trackLot,
+        trackExpiration: isNonStock ? false : dto.trackExpiration,
         categoryId: dto.categoryId !== undefined ? dto.categoryId : undefined,
         isActive: dto.isActive,
       },

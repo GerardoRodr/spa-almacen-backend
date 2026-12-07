@@ -1773,6 +1773,73 @@ describe('PurchasesService', () => {
       expect(mockTx.movement.create).not.toHaveBeenCalled();
     });
 
+    it('debe omitir Stock, CPP y Kardex cuando la compra contiene unicamente items LABOR', async () => {
+      prisma.supplier.findUnique.mockResolvedValue({ id: 'sup-1' });
+      prisma.warehouse.findUnique.mockResolvedValue({
+        id: 'wh-central',
+        type: WarehouseType.CENTRAL,
+        isActive: true,
+      });
+      prisma.item.findMany.mockResolvedValue([
+        {
+          id: 'item-lab',
+          sku: 'MDO-0001',
+          name: 'Jornal Cuadrilla Encofrado',
+          baseUnit: 'UND',
+          type: ItemType.LABOR,
+          isActive: true,
+        },
+      ]);
+
+      const mockTx = {
+        purchase: {
+          create: vi.fn().mockImplementation((args) => ({ id: 'purch-lab', ...args.data })),
+        },
+        purchaseDetail: {
+          create: vi.fn().mockImplementation((args) => ({ id: 'det-lab', ...args.data })),
+        },
+        stock: {
+          findUnique: vi.fn(),
+          upsert: vi.fn(),
+        },
+        movement: {
+          create: vi.fn(),
+        },
+      };
+      prisma.$transaction.mockImplementation(async (cb) => cb(mockTx));
+
+      const result = await service.create(
+        {
+          supplierId: 'sup-1',
+          warehouseId: 'wh-central',
+          invoiceSeries: 'E001-00045',
+          currency: Currency.PEN,
+          exchangeRate: 1,
+          hasIgv: false,
+          issueDate: '2026-12-06T10:00:00.000Z',
+          subtotalPEN: 800,
+          igvAmountPEN: 0,
+          totalAmountPEN: 800,
+          items: [
+            {
+              itemId: 'item-lab',
+              purchaseUnit: 'UND',
+              conversionFactor: 1,
+              purchaseQty: 4,
+              unitPriceOriginal: 200,
+            },
+          ],
+        },
+        { id: 'admin-1', role: Role.ADMIN },
+      );
+
+      expect(result.subtotalPEN).toBe(800);
+      expect(result.movementId).toBeNull();
+      expect(result.details[0]?.itemType).toBe(ItemType.LABOR);
+      expect(mockTx.stock.upsert).not.toHaveBeenCalled();
+      expect(mockTx.movement.create).not.toHaveBeenCalled();
+    });
+
     it('debe generar PURCHASE_ENTRY solo para bienes fisicos en compra mixta (consumible + servicio)', async () => {
       prisma.supplier.findUnique.mockResolvedValue({ id: 'sup-1' });
       prisma.warehouse.findUnique.mockResolvedValue({

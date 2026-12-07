@@ -144,6 +144,7 @@ enum ItemType {
   EQUIPMENT
   MACHINERY
   SERVICE
+  LABOR
 }
 
 enum DiscountType {
@@ -799,9 +800,9 @@ Todos los endpoints estan protegidos por defecto con `JwtAuthGuard` (salvo rutas
 - `PATCH  /warehouses/:id/stock/:itemId/valuation` -> [ADMIN, MODERATOR] Valorizacion manual de CPP en stock.
 
 ### 5.3. Catalogo de Items, Categorias, Alias S10 y Unidades de Medida
-- `GET    /items`                               -> Lista paginada de insumos (filtros por SKU/nombre, tipo incluyendo `SERVICE`, categoria, `isPerishable`, `includeInactive`, `lowStockOnly` y `warehouseId`; `lowStockOnly` excluye inactivos y `SERVICE`).
-- `GET    /items/next-sku`                      -> Previsualizacion de siguiente SKU sugerido (`MAT`/`HER`/`EQU`/`MAQ`/`SER`).
-- `POST   /items`                               -> [ADMIN, MODERATOR, WAREHOUSE_KEEPER] Alta de item con soporte de `trackLot` y `trackExpiration` (almacenero con SKU automatico y costo inicial cero; rechaza `initialStock` positivo para `SERVICE`).
+- `GET    /items`                               -> Lista paginada de insumos (filtros por SKU/nombre, tipo incluyendo `SERVICE` y `LABOR`, categoria, `isPerishable`, `includeInactive`, `lowStockOnly` y `warehouseId`; `lowStockOnly` excluye inactivos, `SERVICE` y `LABOR`).
+- `GET    /items/next-sku`                      -> Previsualizacion de siguiente SKU sugerido (`MAT`/`HER`/`EQU`/`MAQ`/`SER`/`MDO`).
+- `POST   /items`                               -> [ADMIN, MODERATOR, WAREHOUSE_KEEPER] Alta de item con soporte de `trackLot` y `trackExpiration` (almacenero con SKU automatico y costo inicial cero; rechaza `initialStock` positivo para `SERVICE` y `LABOR`).
 - `GET    /items/perishable-alerts`             -> Alertas de perecibles activos con stock positivo y fecha de ultima compra vigente (`isReverted = false`).
 - `GET    /items/aliases`                       -> [ADMIN, MODERATOR] Listado paginado de equivalencias S10 (`ItemAlias`) con busqueda y filtro por `itemId`.
 - `POST   /items/aliases`                       -> [ADMIN, MODERATOR] Registro de equivalencia S10 (`ItemAlias`, relacion `1:N` por `itemId`, `s10RawName` unico; rechaza items inactivos).
@@ -830,10 +831,10 @@ Todos los endpoints estan protegidos por defecto con `JwtAuthGuard` (salvo rutas
 - `DELETE /suppliers/:id/attachments/:attachmentId` -> [ADMIN, MODERATOR] Eliminacion fisica en disco y logica en `DocumentAttachment` de un adjunto del proveedor.
 - `GET    /purchases`                           -> [ADMIN, MODERATOR, WAREHOUSE_KEEPER] Historial de compras con filtros `voidFilter` (`ACTIVE_ONLY`, `ALL`, `VOIDED_ONLY`), `includeReverted`, `onlyEdited`, `approximateAmount` (orden por cercania al monto con minimo 10 registros, ignorado para almaceneros) y bloques `summary` (filtrado) y `globalSummary` (estable por sede) calculados via `aggregate` (almacenero restringido a sus sedes y montos enmascarados).
 - `GET    /purchases/price-comparison`          -> [ADMIN, MODERATOR] Cuadro comparativo de precios historicos por insumo (incluye descuentos, lote y caducidad).
-- `POST   /purchases`                           -> [ADMIN, MODERATOR, WAREHOUSE_KEEPER] Registro de compra con descuentos comerciales por linea (NIC 2), `lotNumber`/`expirationDate`, validacion `exchangeRate > 0` en USD y recalculo atomico de CPP (excluye `SERVICE` de Stock/CPP/Kardex).
+- `POST   /purchases`                           -> [ADMIN, MODERATOR, WAREHOUSE_KEEPER] Registro de compra con descuentos comerciales por linea (NIC 2), `lotNumber`/`expirationDate`, validacion `exchangeRate > 0` en USD y recalculo atomico de CPP (excluye `SERVICE` y `LABOR` de Stock/CPP/Kardex).
 - `GET    /purchases/:id`                       -> [ADMIN, MODERATOR, WAREHOUSE_KEEPER] Detalle de factura.
 - `PATCH  /purchases/:id/valuation`             -> [ADMIN, MODERATOR] Valorizacion formal de compra ingresada a precio cero con soporte de descuentos, lote/caducidad y sincronizacion de snapshot en Kardex.
-- `POST   /purchases/:id/revert`                -> [ADMIN, MODERATOR, WAREHOUSE_KEEPER] Reversion de compra (Nivel 1): valida stock, recalcula CPP inverso y emite `REVERSAL_EXIT` (omite lineas `SERVICE`).
+- `POST   /purchases/:id/revert`                -> [ADMIN, MODERATOR, WAREHOUSE_KEEPER] Reversion de compra (Nivel 1): valida stock, recalcula CPP inverso y emite `REVERSAL_EXIT` (omite lineas `SERVICE` y `LABOR`).
 - `PATCH  /purchases/:id`                       -> [ADMIN, MODERATOR, WAREHOUSE_KEEPER] Edicion no contable de metadatos de compra, notas, `lotNumber` y `expirationDate` por renglon (Nivel 2; marca `isEdited = true`).
 - `POST   /purchases/:id/replace`               -> [ADMIN, MODERATOR, WAREHOUSE_KEEPER] Reemplazo atomico de compra (Nivel 3; marca `isEdited = true` y preserva adjuntos previos en el nuevo comprobante).
 - `POST   /purchases/:id/attachments`           -> [ADMIN, MODERATOR, WAREHOUSE_KEEPER] Carga de fotos (WebP) o PDFs adicionales a una compra existente (`isConfidential = true`; almacenero limitado a sus sedes).
@@ -915,7 +916,7 @@ Todos los endpoints estan protegidos por defecto con `JwtAuthGuard` (salvo rutas
 - `POST   /machinery/shifts/:id/revert`         -> [ADMIN, MODERATOR, WAREHOUSE_KEEPER] Anulacion de jornada (`isReverted = true`) (Nivel 1).
 
 ### 5.12. Dashboard y Analitica
-- `GET    /dashboard/metrics`                   -> Indicadores ejecutivos consolidados (oculta cifras financieras a almaceneros; excluye items inactivos, anulados y excluye `SERVICE` en `criticalItemsCount`).
+- `GET    /dashboard/metrics`                   -> Indicadores ejecutivos consolidados (oculta cifras financieras a almaceneros; excluye items inactivos, anulados y excluye `SERVICE` y `LABOR` en `criticalItemsCount`).
 - `GET    /dashboard/stock-comparison`          -> Comparativa de existencias entre Central y Obras (excluye items inactivos).
 - `GET    /dashboard/urgent-replenishments`     -> Listado de alertas de stock minimo prioritario.
 - `GET    /dashboard/logical-reservations`      -> Resumen de reservas logicas activas en Central.

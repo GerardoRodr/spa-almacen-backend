@@ -50,7 +50,7 @@ El almacenero de caseta entrega material a una cuadrilla o capataz. Decrementa e
 - `quantity` (number): Cantidad entregada en unidad base.
 
 **Restriccion de Tipo de Item:**
-Solo se admiten salidas de consumo para items clasificados como `CONSUMABLE`. Si se intenta despachar un bien de tipo `TOOL`, `EQUIPMENT` o `MACHINERY`, el sistema rechaza la transaccion inmediatamente con `BadRequestException`.
+Solo se admiten salidas de consumo para items clasificados como `CONSUMABLE`. Si se intenta despachar un bien de tipo `TOOL`, `EQUIPMENT`, `MACHINERY`, `SERVICE` o `LABOR`, el sistema rechaza la transaccion inmediatamente con `BadRequestException`.
 
 **Ejemplo de Peticion:**
 ```json
@@ -289,7 +289,7 @@ Permite regularizar sobrantes (`INCREASE`) o faltantes (`DECREASE`) tras un inve
 | `items` | array | Si | Renglones de ajuste de inventario. |
 
 **Detalle de cada elemento en `items` (`InventoryAdjustmentItemDto`):**
-- `itemId` (UUID, obligatorio): Insumo a regularizar.
+- `itemId` (UUID, obligatorio): Insumo fisico a regularizar (debe estar activo y no ser de tipo `SERVICE` ni `LABOR`).
 - `direction` (`INCREASE` \| `DECREASE`, obligatorio): Sobrante o faltante.
 - `quantity` (number, obligatorio > 0): Cantidad neta a regularizar.
 - `unitCost` (number, opcional): Costo unitario referencial si ingresa stock y el promedio anterior era cero.

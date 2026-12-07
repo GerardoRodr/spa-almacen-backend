@@ -598,6 +598,58 @@ describe('ItemsService', () => {
       ).rejects.toThrow(BadRequestException);
     });
 
+    it('debe crear un insumo tipo LABOR y rechazar initialStock positivo', async () => {
+      vi.spyOn(prisma.item, 'findUnique').mockResolvedValue(null);
+      vi.spyOn(prisma.item, 'create').mockResolvedValue({
+        id: 'lab-1',
+        sku: 'MDO-0001',
+        name: 'Jornal Cuadrilla Albanileria',
+        baseUnit: 'UND',
+        type: ItemType.LABOR,
+        minStockAlert: 0,
+        isPerishable: false,
+        trackLot: false,
+        trackExpiration: false,
+      } as any);
+
+      const created = await service.create({
+        sku: 'mdo-0001',
+        name: 'Jornal Cuadrilla Albanileria',
+        baseUnit: 'UND',
+        type: ItemType.LABOR,
+        minStockAlert: 10,
+        isPerishable: true,
+        trackLot: true,
+        trackExpiration: true,
+      });
+
+      expect(created.type).toBe(ItemType.LABOR);
+      expect(prisma.item.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            type: ItemType.LABOR,
+            minStockAlert: 0,
+            isPerishable: false,
+            trackLot: false,
+            trackExpiration: false,
+          }),
+        }),
+      );
+
+      await expect(
+        service.create({
+          sku: 'MDO-0002',
+          name: 'Operario Electricista',
+          baseUnit: 'UND',
+          type: ItemType.LABOR,
+          initialStock: {
+            warehouseId: 'wh-1',
+            quantity: 2,
+          },
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
     it('debe filtrar isActive: true por defecto en findAll', async () => {
       vi.spyOn(prisma.item, 'count').mockResolvedValue(0);
       vi.spyOn(prisma.item, 'findMany').mockResolvedValue([] as any);

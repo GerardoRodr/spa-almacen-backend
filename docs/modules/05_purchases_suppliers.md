@@ -629,11 +629,11 @@ Si el usuario autenticado tiene rol `WAREHOUSE_KEEPER`, se valida obligatoriamen
 - Cuando `currency === 'USD'`, el backend exige `exchangeRate > 0`. Si se omite o es `<= 0`, rechaza la peticion con `400 Bad Request` (`"Para compras en dolares (USD) el tipo de cambio debe ser mayor a cero"`).
 - Todos los costos unitarios (`unitCostBasePEN`), descuentos (`discountAmountPEN`), subtotales de linea (`subtotalPEN`) y snapshots de Kardex (`MovementItem.unitCostSnapshot`) se calculan y persisten en Soles (`PEN`).
 
-**Regla `ItemType.SERVICE` en Compras:**
-- Los items con `Item.type === 'SERVICE'` se registran en `PurchaseDetail` y sus importes se incluyen en `subtotalPEN`, `igvAmountPEN` y `totalAmountPEN` de la cabecera.
+**Regla `ItemType.SERVICE` e `ItemType.LABOR` en Compras:**
+- Los items con `Item.type` en `['SERVICE', 'LABOR']` se registran en `PurchaseDetail` y sus importes se incluyen en `subtotalPEN`, `igvAmountPEN` y `totalAmountPEN` de la cabecera.
 - Se omite completamente la creacion o actualizacion de `Stock`, el recalculo de `averageCost` (CPP) y la insercion en `Movement` / `MovementItem` (`PURCHASE_ENTRY`).
-- En la respuesta `details`, cada renglon `SERVICE` retorna `itemType: "SERVICE"` y `newWarehousePhysicalQty: null`.
-- Si todos los renglones de la compra son `ItemType.SERVICE`, no se genera movimiento en Kardex y la respuesta devuelve `movementId: null` y `movementNumber: null`.
+- En la respuesta `details`, cada renglon retorna `itemType: "SERVICE"` o `itemType: "LABOR"` y `newWarehousePhysicalQty: null`.
+- Si todos los renglones de la compra son `SERVICE` o `LABOR`, no se genera movimiento en Kardex y la respuesta devuelve `movementId: null` y `movementNumber: null`.
 
 **Reglas de Proteccion de CPP y Costo Cero:**
 - Si `unitCostBasePEN <= 0` (recepcion con costo cero): el algoritmo preserva el CPP anterior `newCPP = prevCPP > 0 ? prevCPP : 0`. El comprobante queda pendiente de valorizacion formal por Administracion.
@@ -674,7 +674,7 @@ Si el usuario autenticado tiene rol `WAREHOUSE_KEEPER`, se valida obligatoriamen
 }
 ```
 
-#### Logica de Calculo Ejecutada (para bienes fisicos distintos de `SERVICE`):
+#### Logica de Calculo Ejecutada (para bienes fisicos distintos de `SERVICE` y `LABOR`):
 1. `baseQty = purchaseQty * conversionFactor = 1000 * 1.0 = 1000`.
 2. `grossLineOriginal = 1000 * 28.5 = 28500.00`; con `10%` de descuento: `discountAmountOriginal = 2850.00`, `netLineOriginal = 25650.00`.
 3. `unitCostBasePEN = (netLineOriginal * exchangeRate) / (purchaseQty * conversionFactor) = (25650.00 * 1.0) / 1000 = 25.6500`.
@@ -933,7 +933,7 @@ Permite a Administracion regularizar comprobantes ingresados previamente con cos
 1. Valida que el comprobante exista, no este anulado (`isReverted = false`) y contenga al menos un detalle con costo `0` o total de cabecera igual a `0`.
 2. Valida `exchangeRate > 0` cuando la moneda efectiva sea `USD`, coherencia contable con/sin IGV y las reglas de descuento por linea (NIC 2).
 3. Actualiza la cabecera contable en `Purchase` y cada linea en `PurchaseDetail` (precios, descuentos, `lotNumber`, `expirationDate`, `notes`).
-4. Para renglones de tipo `ItemType.SERVICE`, finaliza tras actualizar `PurchaseDetail` sin modificar `MovementItem` ni `Stock`.
+4. Para renglones de tipo `ItemType.SERVICE` o `ItemType.LABOR`, finaliza tras actualizar `PurchaseDetail` sin modificar `MovementItem` ni `Stock`.
 5. Para bienes fisicos, sincroniza `MovementItem.unitCostSnapshot = unitCostBasePEN` y `MovementItem.totalCostSnapshot = subtotalPEN` en el movimiento `PURCHASE_ENTRY` asociado.
 6. Recalcula el `averageCost` en `Stock` del almacen destino sin alterar `physicalQty`:
    - Si `S_actual <= 0`, `CPP_anterior <= 0` o `S_actual <= Q_comprada`, el nuevo costo adopta directamente `unitCostBasePEN`.
@@ -946,7 +946,7 @@ Permite a Administracion regularizar comprobantes ingresados previamente con cos
 ### 3.6 Revertir Compra (Contra-Asiento Contable)
 Anula logicamente una compra (`isReverted = true`), descuenta las unidades fisicas ingresadas del almacen receptor validando que permanezcan en stock libre disponible (`physicalQty - reservedQty - loanedQty >= baseQty`), recalcula de forma inversa el Costo Promedio Ponderado (`averageCost`) de cada bien fisico involucrado y genera un movimiento de Kardex `REVERSAL_EXIT` enlazado al `PURCHASE_ENTRY` original (marcado tambien como revertido).
 
-- **Comportamiento para `ItemType.SERVICE`:** Las lineas de tipo `SERVICE` se omiten de la validacion de stock libre, del recalculo inverso de CPP y de `REVERSAL_EXIT`. Si la compra contenia unicamente servicios, `reversalMovementId` y `reversalMovement` retornan `null`.
+- **Comportamiento para `ItemType.SERVICE` e `ItemType.LABOR`:** Las lineas de tipo `SERVICE` o `LABOR` se omiten de la validacion de stock libre, del recalculo inverso de CPP y de `REVERSAL_EXIT`. Si la compra contenia unicamente servicios o mano de obra, `reversalMovementId` y `reversalMovement` retornan `null`.
 
 - **Metodo:** `POST`
 - **Ruta:** `/api/v1/purchases/:id/revert`
@@ -1005,7 +1005,7 @@ Ejecuta en una unica transaccion ACID la reversion de la compra original (incluy
 #### Request Body (`ReplacePurchaseDto`)
 | Campo | Tipo | Obligatorio | Descripcion |
 |---|---|---|---|
-| `(campos de CreatePurchaseDto)` | - | Segun DTO base | Incluye `supplierId`, `warehouseId` / `centralWarehouseId`, `invoiceSeries`, `voucherType`, `hasIgv`, `currency`, `exchangeRate`, `issueDate`, `subtotalPEN`, `igvAmountPEN`, `totalAmountPEN`, `notes` e `items` (con soporte completo de descuentos NIC 2, `lotNumber`, `expirationDate` e `ItemType.SERVICE`). |
+| `(campos de CreatePurchaseDto)` | - | Segun DTO base | Incluye `supplierId`, `warehouseId` / `centralWarehouseId`, `invoiceSeries`, `voucherType`, `hasIgv`, `currency`, `exchangeRate`, `issueDate`, `subtotalPEN`, `igvAmountPEN`, `totalAmountPEN`, `notes` e `items` (con soporte completo de descuentos NIC 2, `lotNumber`, `expirationDate`, `ItemType.SERVICE` e `ItemType.LABOR`). |
 | `reversalReason` | string (5..500 chars) | Si | Motivo del reemplazo y anulacion de la factura original. |
 
 ---
@@ -1124,7 +1124,7 @@ Elimina fisicamente un comprobante de compra y sus detalles/adjuntos preservando
 
 #### Reglas de Negocio y Transaccionalidad ACID
 1. **Compra activa (`isReverted = false`) con bienes fisicos:** Valida que exista stock libre disponible (`physicalQty - reservedQty - loanedQty >= baseQty`, retornando `400 Bad Request` si es insuficiente), recalcula de forma inversa el CPP (`averageCost`), marca el movimiento `PURCHASE_ENTRY` asociado como revertido (`isReverted = true`) y genera un `Movement` de tipo `REVERSAL_EXIT` con `items` vinculados a `reversesMovementId` y observacion `[ELIMINACION FISICA DE COMPRA] ...`.
-2. **Compra previamente anulada (`isReverted = true`) o solo de servicios (`ItemType.SERVICE`):** Omite el ajuste de `Stock` y no modifica movimientos previos `PURCHASE_ENTRY`; genera un movimiento de auditoria `REVERSAL_EXIT` sin `items` y con `reversesMovementId = null`.
+2. **Compra previamente anulada (`isReverted = true`) o solo de conceptos sin stock (`SERVICE` / `LABOR`):** Omite el ajuste de `Stock` y no modifica movimientos previos `PURCHASE_ENTRY`; genera un movimiento de auditoria `REVERSAL_EXIT` sin `items` y con `reversesMovementId = null`.
 3. **Limpieza referencial y fisica:** Limpia referencias huerfanas `replacedById` que apunten a la compra eliminada, ejecuta `prisma.purchase.delete` dentro de la transaccion y elimina del almacenamiento en disco (`StorageService.deleteFile`) los archivos adjuntos asociados tras confirmar la transaccion.
 
 #### Respuestas

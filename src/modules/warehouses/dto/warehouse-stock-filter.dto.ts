@@ -14,7 +14,8 @@ export class WarehouseStockFilterDto {
   @ApiPropertyOptional({
     enum: ItemType,
     example: ItemType.CONSUMABLE,
-    description: 'Filtro por tipo de item: CONSUMABLE, TOOL, EQUIPMENT o MACHINERY',
+    description:
+      'Filtro por tipo de item: CONSUMABLE, TOOL, EQUIPMENT, MACHINERY, SERVICE o LABOR',
   })
   @IsOptional()
   @IsEnum(ItemType, { message: 'El tipo de item no es valido' })

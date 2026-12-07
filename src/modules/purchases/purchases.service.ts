@@ -15,7 +15,10 @@ import {
   Role,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service.js';
-import { SequenceGeneratorService } from '../../common/services/sequence-generator.service.js';
+import {
+  SequenceGeneratorService,
+  isNonStockItemType,
+} from '../../common/services/sequence-generator.service.js';
 import { StorageService } from '../documents/storage.service.js';
 import { CreatePurchaseDto } from './dto/create-purchase.dto.js';
 import { PurchaseFilterDto } from './dto/purchase-filter.dto.js';
@@ -727,7 +730,7 @@ export class PurchasesService {
 
     for (const itemDto of dto.items) {
       const masterItem = itemMap.get(itemDto.itemId);
-      const isService = masterItem?.type === ItemType.SERVICE;
+      const isNonStock = isNonStockItemType(masterItem?.type);
 
       const calc = this.computePurchaseLineFinancials({
         purchaseQty: itemDto.purchaseQty,
@@ -764,12 +767,12 @@ export class PurchasesService {
         },
       });
 
-      if (isService) {
-        // Regla critica: items tipo SERVICE no generan stock, CPP ni Kardex
+      if (isNonStock) {
+        // Regla critica: items tipo SERVICE y LABOR no generan stock, CPP ni Kardex
         const detailEntry: Record<string, unknown> = {
           id: detail.id,
           itemId: itemDto.itemId,
-          itemType: ItemType.SERVICE,
+          itemType: masterItem?.type ?? ItemType.SERVICE,
           purchaseQty: calc.purchaseQty,
           baseQty: calc.baseQty,
           unitCostBasePEN: calc.unitCostBasePEN,
@@ -1310,7 +1313,7 @@ export class PurchasesService {
           },
         });
 
-        if (existingDetail.item?.type === ItemType.SERVICE) {
+        if (isNonStockItemType(existingDetail.item?.type)) {
           continue;
         }
 
@@ -1429,7 +1432,7 @@ export class PurchasesService {
     }> = [];
 
     for (const detail of purchase.details) {
-      if (detail.item?.type === ItemType.SERVICE) {
+      if (isNonStockItemType(detail.item?.type)) {
         continue;
       }
 
@@ -1874,7 +1877,7 @@ export class PurchasesService {
       };
 
       const hasPhysicalDetails = purchase.details.some(
-        (d) => d.item?.type !== ItemType.SERVICE,
+        (d) => !isNonStockItemType(d.item?.type),
       );
 
       if (!purchase.isReverted && hasPhysicalDetails) {

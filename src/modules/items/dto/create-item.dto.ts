@@ -90,7 +90,7 @@ export class CreateItemDto {
     enum: ItemType,
     example: ItemType.CONSUMABLE,
     description:
-      'Clasificacion: CONSUMABLE (consumo en obra), TOOL (herramienta menor), EQUIPMENT (equipo), MACHINERY (maquinaria), SERVICE (servicio sin stock)',
+      'Clasificacion: CONSUMABLE (material), TOOL (herramienta menor), EQUIPMENT (equipo), MACHINERY (maquinaria), SERVICE (servicio sin stock), LABOR (mano de obra sin stock)',
   })
   @IsEnum(ItemType, { message: 'El tipo de item no es valido' })
   type: ItemType;

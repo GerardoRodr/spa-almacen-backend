@@ -23,6 +23,7 @@ enum ItemType {
   EQUIPMENT
   MACHINERY
   SERVICE
+  LABOR
 }
 
 enum DiscountType {

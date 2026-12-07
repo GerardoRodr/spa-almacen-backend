@@ -608,6 +608,27 @@ describe('MovementsService', () => {
       await expect(
         service.createInventoryAdjustment(adjustmentDto, 'admin-1'),
       ).rejects.toThrow(BadRequestException);
+
+      prisma.item.findMany.mockResolvedValue([
+        {
+          id: 'item-cem',
+          sku: 'MDO-0001',
+          name: 'Jornal Cuadrilla Albanileria',
+          type: ItemType.LABOR,
+          isActive: true,
+        },
+        {
+          id: 'item-yeso',
+          sku: 'YES-01',
+          name: 'Yeso',
+          type: ItemType.CONSUMABLE,
+          isActive: true,
+        },
+      ]);
+
+      await expect(
+        service.createInventoryAdjustment(adjustmentDto, 'admin-1'),
+      ).rejects.toThrow(BadRequestException);
     });
 
     it('debe rechazar DECREASE si compromete stock reservado o prestado', async () => {

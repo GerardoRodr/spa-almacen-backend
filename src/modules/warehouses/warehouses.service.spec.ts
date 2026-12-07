@@ -116,7 +116,7 @@ describe('WarehousesService', () => {
           warehouseId: 'wh-1',
           item: {
             isActive: true,
-            type: { not: ItemType.SERVICE },
+            type: { notIn: [ItemType.SERVICE, ItemType.LABOR] },
             minStockAlert: { gt: 0 },
           },
         },

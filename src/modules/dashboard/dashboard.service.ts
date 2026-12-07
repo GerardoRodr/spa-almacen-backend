@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { ItemType } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service.js';
+import { NON_STOCK_ITEM_TYPES } from '../../common/services/sequence-generator.service.js';
 import { DashboardMetricsDto } from './dto/dashboard-metrics.dto.js';
 
 @Injectable()
@@ -75,7 +75,7 @@ export class DashboardService {
         SELECT COUNT(*)::int AS "criticalCount"
         FROM "Stock" s
         JOIN "Item" i ON s."itemId" = i."id"
-        WHERE s."warehouseId" = ${warehouseId} AND i."isActive" = true AND i."type" != 'SERVICE' AND i."minStockAlert" > 0 AND s."physicalQty" <= i."minStockAlert"
+        WHERE s."warehouseId" = ${warehouseId} AND i."isActive" = true AND i."type" NOT IN ('SERVICE', 'LABOR') AND i."minStockAlert" > 0 AND s."physicalQty" <= i."minStockAlert"
       `;
       criticalItemsCount = Number(critRows[0]?.criticalCount ?? 0);
     } else {
@@ -87,7 +87,7 @@ export class DashboardService {
           SELECT s."itemId"
           FROM "Stock" s
           JOIN "Item" i ON s."itemId" = i."id"
-          WHERE i."isActive" = true AND i."type" != 'SERVICE' AND i."minStockAlert" > 0
+          WHERE i."isActive" = true AND i."type" NOT IN ('SERVICE', 'LABOR') AND i."minStockAlert" > 0
           GROUP BY s."itemId", i."minStockAlert"
           HAVING SUM(s."physicalQty") <= i."minStockAlert"
         ) sub
@@ -183,7 +183,7 @@ export class DashboardService {
       warehouseId !== 'ALL';
 
     const stockWhere: Record<string, unknown> = {
-      item: { isActive: true, type: { not: ItemType.SERVICE } },
+      item: { isActive: true, type: { notIn: [...NON_STOCK_ITEM_TYPES] } },
     };
     if (isSpecificWarehouse) {
       stockWhere.warehouseId = warehouseId;

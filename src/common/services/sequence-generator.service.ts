@@ -7,7 +7,18 @@ export const ITEM_TYPE_PREFIX: Record<ItemType, string> = {
   EQUIPMENT: 'EQU',
   MACHINERY: 'MAQ',
   SERVICE: 'SER',
+  LABOR: 'MDO',
 };
+
+// Tipos operativos intangibles que no generan stock fisico ni movimientos en Kardex
+export const NON_STOCK_ITEM_TYPES: readonly ItemType[] = [
+  ItemType.SERVICE,
+  ItemType.LABOR,
+];
+
+export function isNonStockItemType(type?: ItemType | null): boolean {
+  return type === ItemType.SERVICE || type === ItemType.LABOR;
+}
 
 @Injectable()
 export class SequenceGeneratorService {

@@ -26,7 +26,10 @@ import {
 import { UpdateMovementMetadataDto } from './dto/update-movement-metadata.dto.js';
 import { ReplaceConsumptionExitDto } from './dto/replace-consumption-exit.dto.js';
 import { ReplaceShrinkageExitDto } from './dto/replace-shrinkage-exit.dto.js';
-import { SequenceGeneratorService } from '../../common/services/sequence-generator.service.js';
+import {
+  SequenceGeneratorService,
+  isNonStockItemType,
+} from '../../common/services/sequence-generator.service.js';
 
 @Injectable()
 export class MovementsService {
@@ -336,6 +339,16 @@ export class MovementsService {
         'Uno o mas items especificados no existen en el catalogo maestro',
       );
     }
+    const invalidInitialItem = existingItems.find(
+      (i) => i.isActive === false || isNonStockItemType(i.type),
+    );
+    if (invalidInitialItem) {
+      throw new BadRequestException(
+        isNonStockItemType(invalidInitialItem.type)
+          ? `El item ${invalidInitialItem.sku} (${invalidInitialItem.name}) es de tipo ${invalidInitialItem.type === ItemType.LABOR ? 'Mano de obra' : 'Servicio'} y no maneja inventario fisico`
+          : `El item ${invalidInitialItem.sku} (${invalidInitialItem.name}) se encuentra inactivo en el catalogo maestro`,
+      );
+    }
 
     // 4. Obtener stocks actuales en el almacen
     const stocks = await this.prisma.stock.findMany({
@@ -478,13 +491,23 @@ export class MovementsService {
         'Uno o mas items especificados no existen en el catalogo maestro',
       );
     }
+    const invalidInitialItem = existingItems.find(
+      (i) => i.isActive === false || isNonStockItemType(i.type),
+    );
+    if (invalidInitialItem) {
+      throw new BadRequestException(
+        isNonStockItemType(invalidInitialItem.type)
+          ? `El item ${invalidInitialItem.sku} (${invalidInitialItem.name}) es de tipo ${invalidInitialItem.type === ItemType.LABOR ? 'Mano de obra' : 'Servicio'} y no maneja inventario fisico`
+          : `El item ${invalidInitialItem.sku} (${invalidInitialItem.name}) se encuentra inactivo en el catalogo maestro`,
+      );
+    }
     const invalidItem = existingItems.find(
-      (i) => i.isActive === false || i.type === ItemType.SERVICE,
+      (i) => i.isActive === false || isNonStockItemType(i.type),
     );
     if (invalidItem) {
       throw new BadRequestException(
-        invalidItem.type === ItemType.SERVICE
-          ? `El item ${invalidItem.sku} (${invalidItem.name}) es de tipo Servicio y no maneja inventario fisico`
+        isNonStockItemType(invalidItem.type)
+          ? `El item ${invalidItem.sku} (${invalidItem.name}) es de tipo ${invalidItem.type === ItemType.LABOR ? 'Mano de obra' : 'Servicio'} y no maneja inventario fisico`
           : `El item ${invalidItem.sku} (${invalidItem.name}) se encuentra inactivo en el catalogo maestro`,
       );
     }
@@ -994,6 +1017,16 @@ export class MovementsService {
         'Uno o mas items especificados no existen en el catalogo maestro',
       );
     }
+    const invalidInitialItem = existingItems.find(
+      (i) => i.isActive === false || isNonStockItemType(i.type),
+    );
+    if (invalidInitialItem) {
+      throw new BadRequestException(
+        isNonStockItemType(invalidInitialItem.type)
+          ? `El item ${invalidInitialItem.sku} (${invalidInitialItem.name}) es de tipo ${invalidInitialItem.type === ItemType.LABOR ? 'Mano de obra' : 'Servicio'} y no maneja inventario fisico`
+          : `El item ${invalidInitialItem.sku} (${invalidInitialItem.name}) se encuentra inactivo en el catalogo maestro`,
+      );
+    }
 
     const itemMap = new Map(existingItems.map((i) => [i.id, i]));
     for (const itemDto of dto.items) {
@@ -1147,6 +1180,16 @@ export class MovementsService {
     if (existingItems.length !== itemIds.length) {
       throw new BadRequestException(
         'Uno o mas items especificados no existen en el catalogo maestro',
+      );
+    }
+    const invalidInitialItem = existingItems.find(
+      (i) => i.isActive === false || isNonStockItemType(i.type),
+    );
+    if (invalidInitialItem) {
+      throw new BadRequestException(
+        isNonStockItemType(invalidInitialItem.type)
+          ? `El item ${invalidInitialItem.sku} (${invalidInitialItem.name}) es de tipo ${invalidInitialItem.type === ItemType.LABOR ? 'Mano de obra' : 'Servicio'} y no maneja inventario fisico`
+          : `El item ${invalidInitialItem.sku} (${invalidInitialItem.name}) se encuentra inactivo en el catalogo maestro`,
       );
     }
 

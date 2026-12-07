@@ -6,7 +6,7 @@ Este documento constituye la **Fuente Unica de Verdad (Single Source of Truth - 
 
 ## 1. Clasificacion, Tipificacion, Trazabilidad y Ciclo de Vida de Items
 
-### 1.1. `CONSUMABLE` (Materiales Consumibles)
+### 1.1. `CONSUMABLE` (Materiales)
 - Materiales de gasto definitivo en obra (cemento, arena, acero corrugado, aditivos, tuberias, cables).
 - **Clasificaciones Personalizadas (`ItemCategory`):**
   - Permite agrupar los insumos en categorias adicionales creadas por la administracion (ej. "Arrendamiento", "Agregados", "Material Electrico", "Pinturas"), facilitando filtros avanzados sin alterar la tipificacion base.
@@ -35,15 +35,17 @@ Este documento constituye la **Fuente Unica de Verdad (Single Source of Truth - 
 - Equipos pesados o autopropulsados (retroexcavadoras, cargadores frontales, camiones volquete, torres grua, grupos electrogenos de alta potencia).
 - No se prestan como herramientas menores en caseta de obra. Su control operativo se gestiona mediante partes diarios (`MachineryShiftLog`), registrando horometro inicial/final o kilometraje (`MeterType`: `HOUR_METER` | `KILOMETER`), operador y evidencias fotograficas.
 
-### 1.5. `SERVICE` (Servicios y Conceptos Facturables sin Stock)
-- Conceptos no inventariables adquiridos a proveedores y facturables en el modulo de Compras (fletes, transporte de carga, calibraciones, ensayos de laboratorio, alquileres por evento o servicios tecnicos externos).
-- **Prefijo SKU Estandarizado:** Se autogenera correlativamente bajo el prefijo **`SER-XXXX`** mediante `SequenceGeneratorService`.
+### 1.5. `SERVICE` (Servicios) y `LABOR` (Mano de obra) — Conceptos Facturables sin Stock
+- Conceptos no inventariables adquiridos a proveedores y facturables en el modulo de Compras:
+  - `SERVICE`: fletes, transporte de carga, calibraciones, ensayos de laboratorio, alquileres por evento o servicios tecnicos externos.
+  - `LABOR`: jornales, cuadrillas, destajos o conceptos de mano de obra facturados en obra.
+- **Prefijos SKU Estandarizados:** Se autogeneran correlativamente bajo los prefijos **`SER-XXXX`** (`SERVICE`) y **`MDO-XXXX`** (`LABOR`) mediante `SequenceGeneratorService`.
 - **Facturacion sin Impacto en Inventario Fisico:**
-  - Las lineas de compra con `Item.type = SERVICE` se registran normalmente en `PurchaseDetail` (incluyendo descuentos comerciales por linea, `subtotalPEN`, `lotNumber`/`expirationDate` y `notes`) y computan dentro de los totales del comprobante (`subtotalPEN`, `igvAmountPEN`, `totalAmountPEN`).
+  - Las lineas de compra con `Item.type` en `SERVICE` o `LABOR` se registran normalmente en `PurchaseDetail` (incluyendo descuentos comerciales por linea, `subtotalPEN` y `notes`) y computan dentro de los totales del comprobante (`subtotalPEN`, `igvAmountPEN`, `totalAmountPEN`).
   - **Excluidos de Stock y CPP:** No crean ni actualizan registros en `Stock` ni participan en el recalculo de `averageCost` durante la creacion (`POST /purchases`), valorizacion (`PATCH /purchases/:id/valuation`) o reversion (`POST /purchases/:id/revert`) de compras.
-  - **Excluidos de Kardex:** No emiten lineas ni movimientos `PURCHASE_ENTRY` al comprar ni contra-asientos `REVERSAL_EXIT` al anular. Si una factura contiene unicamente items `SERVICE`, el campo `movementId` queda en `null`.
-  - **Bloqueo de Stock Inicial y Movimientos Fisicos:** El alta de insumo (`POST /items`) rechaza con `400 Bad Request` cualquier intento de ingresar `initialStock.quantity > 0` para un item `SERVICE`. Asimismo, los consumos definitivos (`CONSUMPTION_EXIT`) aceptan solo `CONSUMABLE` y la custodia (`ToolCustody`) acepta solo `TOOL`/`EQUIPMENT`.
-  - **Excluidos de Alertas de Stock Critico:** Tanto el indicador `criticalItemsCount` en `GET /dashboard/metrics` como el filtro `lowStockOnly=true` en `GET /items` excluyen explicitamente los insumos con `type = 'SERVICE'` y los registros inactivos (`isActive = false`).
+  - **Excluidos de Kardex:** No emiten lineas ni movimientos `PURCHASE_ENTRY` al comprar ni contra-asientos `REVERSAL_EXIT` al anular. Si una factura contiene unicamente items `SERVICE` o `LABOR`, el campo `movementId` queda en `null`.
+  - **Bloqueo de Stock Inicial y Movimientos Fisicos:** El alta de insumo (`POST /items`) rechaza con `400 Bad Request` cualquier intento de ingresar `initialStock.quantity > 0` para un item `SERVICE` o `LABOR`, y el ajuste/stock inicial en Kardex (`POST /movements/adjustment`, `POST /movements/initial-stock`) rechaza tambien ambos tipos. Asimismo, los consumos definitivos (`CONSUMPTION_EXIT`) aceptan solo `CONSUMABLE` y la custodia (`ToolCustody`) acepta solo `TOOL`/`EQUIPMENT`.
+  - **Excluidos de Alertas de Stock Critico:** Tanto el indicador `criticalItemsCount` en `GET /dashboard/metrics` como `GET /dashboard/urgent-replenishments`, `GET /warehouses/:id/alerts` y el filtro `lowStockOnly=true` en `GET /items` excluyen explicitamente los insumos con `type` en `['SERVICE', 'LABOR']` y los registros inactivos (`isActive = false`).
 
 ### 1.6. Trazabilidad Opcional por Insumo (`trackLot`, `trackExpiration`)
 - Cada insumo del catalogo (`Item`) dispone de dos banderas booleanas opcionales configurables al crear o editar:
@@ -101,7 +103,7 @@ El sistema resuelve correcciones operativas sin destruir el historial contable m
 1. **Nivel 1 — Reversion Contable / Anulacion (`revert`, `cancel`, `revert-reception`, `revert-dispatch`, `revert-return`):**
    - Marca la transaccion o movimiento como revertido/cancelado (`isReverted = true` o `status = CANCELLED`, con sello de `revertedAt`/`cancelledAt`, usuario y motivo obligatorio).
    - Emite un contra-asiento compensatorio en `Movement` de tipo **`REVERSAL_EXIT`** (para revertir ingresos previos) o **`REVERSAL_ENTRY`** (para revertir salidas previas), vinculado mediante `reversesMovementId`.
-   - **Validacion de Stock y Recalculo Inverso de CPP:** Al revertir un ingreso (`Purchase`, recepcion de transferencia o ajuste positivo), valida que `Stock.physicalQty - reservedQty - loanedQty >= Q`. El CPP se recalcula inversamente descontando el lote revertido; si `nuevoStock <= 0`, `averageCost` retorna a `0.0000`. En compras, las lineas con `Item.type = SERVICE` se omiten de la validacion de stock, recalculo de CPP y generacion de `REVERSAL_EXIT`.
+   - **Validacion de Stock y Recalculo Inverso de CPP:** Al revertir un ingreso (`Purchase`, recepcion de transferencia o ajuste positivo), valida que `Stock.physicalQty - reservedQty - loanedQty >= Q`. El CPP se recalcula inversamente descontando el lote revertido; si `nuevoStock <= 0`, `averageCost` retorna a `0.0000`. En compras, las lineas con `Item.type` en `['SERVICE', 'LABOR']` se omiten de la validacion de stock, recalculo de CPP y generacion de `REVERSAL_EXIT`.
    - **Restauracion de Cuotas de Proyecto y Prestamos:** Revertir `CONSUMPTION_EXIT` descuenta `ProjectRequirement.consumedQty`; cancelar una transferencia `IN_TRANSIT` puede restaurar `ProjectRequirement.allocatedQty` y `Stock.reservedQty` en Central; revertir un despacho o retorno de custodia restaura `Stock.loanedQty` (y `physicalQty` en bajas).
 2. **Nivel 2 — Edicion de Metadatos No Contables (`PATCH`):**
    - Permite corregir campos descriptivos sin alterar cantidades, costos, almacenes ni inventario (observaciones, notas por lote/renglon, `lotNumber` y `expirationDate` en `PurchaseDetail`, serie de factura, tipo de comprobante, fecha de emision y proveedor en compras sin cambiar importes, notas de despacho/recepcion, datos de operario/DNI o lecturas de horometro/kilometraje en jornadas).
@@ -128,7 +130,7 @@ El sistema resuelve correcciones operativas sin destruir el historial contable m
 - **Gestion de Adjuntos y Eliminacion Fisica en Compras:**
   - `POST /purchases/:id/attachments`: Permite adjuntar nuevas fotografias (convertidas a WebP con Sharp) o PDFs a una compra existente (`isConfidential = true`). Autorizado para `ADMIN`, `MODERATOR`, y `WAREHOUSE_KEEPER` unicamente sobre compras de sus almacenes asignados.
   - `DELETE /purchases/:id/attachments/:attachmentId`: Eliminacion fisica en disco y logica en `DocumentAttachment`, validando pertenencia a la compra. Restringido exclusivamente al rol **`ADMIN`**.
-  - `DELETE /purchases/:id`: Eliminacion fisica de un comprobante de compra restringida exclusivamente al rol **`ADMIN`**, con motivo obligatorio (`deletionReason`, 5..500 caracteres) y trazabilidad append-only en Kardex mediante un movimiento `REVERSAL_EXIT`. Si la compra esta activa y posee bienes fisicos, valida stock libre suficiente, recalcula inversamente el CPP, marca como revertido el `PURCHASE_ENTRY` original y asienta `REVERSAL_EXIT` con sus items; si ya estaba anulada o contiene unicamente items `SERVICE`, asienta `REVERSAL_EXIT` de auditoria sin alterar `Stock`. Limpia referencias `replacedById`, elimina la compra en transaccion y purga archivos adjuntos del disco.
+  - `DELETE /purchases/:id`: Eliminacion fisica de un comprobante de compra restringida exclusivamente al rol **`ADMIN`**, con motivo obligatorio (`deletionReason`, 5..500 caracteres) y trazabilidad append-only en Kardex mediante un movimiento `REVERSAL_EXIT`. Si la compra esta activa y posee bienes fisicos, valida stock libre suficiente, recalcula inversamente el CPP, marca como revertido el `PURCHASE_ENTRY` original y asienta `REVERSAL_EXIT` con sus items; si ya estaba anulada o contiene unicamente items `SERVICE`/`LABOR`, asienta `REVERSAL_EXIT` de auditoria sin alterar `Stock`. Limpia referencias `replacedById`, elimina la compra en transaccion y purga archivos adjuntos del disco.
 - **Exclusion Automatica de Anulados en Operaciones y Analitica:**
   - Los listados operativos exponen `includeReverted` (por defecto `true` para auditoria historica; `false` oculta anulados).
   - Las consultas operativas activas y metricas de negocio excluyen automaticamente registros con `isReverted = true`:
@@ -163,7 +165,7 @@ El sistema resuelve correcciones operativas sin destruir el historial contable m
     $$\text{subtotalPEN}_{\text{linea}} = \text{round}_2(\text{netLineOriginal} \times \text{exchangeRate})$$
 
 ### 3.2. Formula de Recalculo Atomico (Unificada PEN/USD con Descuentos)
-Por cada ingreso fisico por compra recibido en el Almacen Central o en un Almacen de Obra temporal (`PROJECT_SITE`) (omitiendo lineas de tipo `SERVICE`):
+Por cada ingreso fisico por compra recibido en el Almacen Central o en un Almacen de Obra temporal (`PROJECT_SITE`) (omitiendo lineas de tipo `SERVICE` y `LABOR`):
 
 $$\text{CPP}_{\text{nuevo}} = \frac{(S_{\text{ant}} \times \text{CPP}_{\text{ant}}) + (Q_{\text{ing}} \times C_{\text{unitPEN}})}{S_{\text{ant}} + Q_{\text{ing}}}$$
 
@@ -187,8 +189,8 @@ Donde:
 
 ### 3.5. Alta Agilizada de Insumos y Toma de Stock Inicial Ciego
 - **Descentralizacion Operativa:** Para eliminar la friccion burocratica en frentes de obra y permitir compras rapidas de insumos no catalogados, el rol `WAREHOUSE_KEEPER` esta facultado para registrar nuevos items en el catalogo maestro directamente desde caseta o dispositivos moviles.
-- **Autogeneracion Estandarizada de SKU:** Los codigos de inventario se autogeneran de forma correlativa por clasificacion (`MAT-XXXX`, `HER-XXXX`, `EQU-XXXX`, `MAQ-XXXX`, `SER-XXXX`) mediante `SequenceGeneratorService`, evitando colisiones o codificaciones arbitrarias.
-- **Restriccion para Servicios:** No se permite enviar `initialStock.quantity > 0` al crear un insumo de tipo `SERVICE` (`400 Bad Request`).
+- **Autogeneracion Estandarizada de SKU:** Los codigos de inventario se autogeneran de forma correlativa por clasificacion (`MAT-XXXX`, `HER-XXXX`, `EQU-XXXX`, `MAQ-XXXX`, `SER-XXXX`, `MDO-XXXX`) mediante `SequenceGeneratorService`, evitando colisiones o codificaciones arbitrarias.
+- **Restriccion para Servicios y Mano de Obra:** No se permite enviar `initialStock.quantity > 0` al crear un insumo de tipo `SERVICE` o `LABOR` (`400 Bad Request`).
 - **Principio de Costo Ciego:**
   - El personal de caseta y almaceneros operan bajo un esquema estrictamente fisico, sin acceso a costos de compra, descuentos, margenes o precios de venta.
   - Al dar de alta un insumo con stock inicial o al registrar una toma fisica en caseta (`POST /api/v1/movements/initial-stock`), el sistema fuerza el costo a `0.00` y `CostMaskingInterceptor` enmascara cualquier atributo financiero en las respuestas.
@@ -207,7 +209,7 @@ Donde:
 - **Valorizacion Formal Administrativa:**
   - Los comprobantes recepcionados con precio cero quedan identificados con el badge "Por Valorizar".
   - Los roles `ADMIN` y `MODERATOR` poseen el permiso para formalizar contablemente la factura mediante `PATCH /api/v1/purchases/:id/valuation`, con soporte completo de moneda USD (`exchangeRate > 0`), descuentos por linea (`discountType`, `discountValue`), `lotNumber` y `expirationDate`.
-  - Esta regularizacion recalcula el costo promedio `Stock.averageCost` en el almacen destino y sincroniza `MovementItem.unitCostSnapshot` / `totalCostSnapshot` en el movimiento `PURCHASE_ENTRY` asociado, sin duplicar ni alterar la cantidad fisica en inventario ni crear nuevos movimientos (omitiendo lineas `SERVICE` de Stock y Kardex).
+  - Esta regularizacion recalcula el costo promedio `Stock.averageCost` en el almacen destino y sincroniza `MovementItem.unitCostSnapshot` / `totalCostSnapshot` en el movimiento `PURCHASE_ENTRY` asociado, sin duplicar ni alterar la cantidad fisica en inventario ni crear nuevos movimientos (omitiendo lineas `SERVICE` y `LABOR` de Stock y Kardex).
 - **Privacidad Financiera Corporativa:**
   - El Cuadro Comparativo de Precios (`GET /api/v1/purchases/price-comparison`) y el simulador de CPP son exclusivos de `ADMIN` y `MODERATOR` (retornando `403 Forbidden` a `WAREHOUSE_KEEPER`).
   - La edicion de datos maestros de proveedores (`PUT /api/v1/suppliers/:id`) permanece restringida a `ADMIN` y `MODERATOR`.
@@ -273,7 +275,7 @@ En la tabla `Stock` para items de tipo `TOOL` y `EQUIPMENT`:
 
 ### 5.2. Flujo de Despacho en Prestamo (`LOAN_DISPATCH`)
 - Se valida que `physicalQty - loanedQty >= Q_prestamo`.
-- Se valida que el item sea de tipo `TOOL` o `EQUIPMENT` (rechazando `CONSUMABLE`, `MACHINERY` y `SERVICE`).
+- Se valida que el item sea de tipo `TOOL` o `EQUIPMENT` (rechazando `CONSUMABLE`, `MACHINERY`, `SERVICE` y `LABOR`).
 - Se crea el vale en `ToolCustody` con estado de entrega `conditionOnDispatch` (por defecto `OPERATIVE`), fecha, DNI y nombre del operario.
 - Se incrementa `Stock.loanedQty += Q_prestamo`.
 - Se genera un `Movement` de tipo `LOAN_DISPATCH` (sin impacto en `physicalQty`).
