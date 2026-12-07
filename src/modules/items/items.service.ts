@@ -98,6 +98,13 @@ export class ItemsService {
       where.categoryId = filter.categoryId;
     }
 
+    if (filter.baseUnit && filter.baseUnit.trim()) {
+      where.baseUnit = {
+        contains: filter.baseUnit.trim(),
+        mode: 'insensitive',
+      };
+    }
+
     if (filter.isPerishable !== undefined) {
       where.isPerishable = filter.isPerishable;
     }

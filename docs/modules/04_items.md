@@ -44,6 +44,7 @@ Por defecto retorna unicamente items activos (`isActive: true`), salvo que se en
 | `search` | string | opcional | Busqueda insensible a mayusculas en `sku`, `name` o `description`. Cadenas vacias se sanean a `undefined`. |
 | `type` | `CONSUMABLE` \| `TOOL` \| `EQUIPMENT` \| `MACHINERY` \| `SERVICE` \| `LABOR` | opcional | Filtro por clasificacion del item. Valores vacios o `'ALL'` se sanean a `undefined`. |
 | `categoryId` | string (UUID) | opcional | Filtro por clasificacion personalizada asignada. Valores vacios o `'ALL'` se sanean a `undefined`. |
+| `baseUnit` | string | opcional | Filtro parcial insensible a mayusculas sobre `baseUnit` (ej. `BOLSA`, `UND`, `M3`). Valores vacios o `'ALL'` se sanean a `undefined`. |
 | `isPerishable` | boolean (`true` \| `false`) | opcional | Filtrar insumos perecibles o no perecibles (acepta `true`/`false`, `1`/`0`). |
 | `includeInactive` | boolean (`true` \| `false`) | `false` | Si es `true`, incluye items desactivados logicamente (`isActive: false`). Si se omite o es `false`, filtra `isActive: true`. |
 | `lowStockOnly` | boolean (`true` \| `false`) | `false` | Si es `true`, retorna unicamente items activos (`isActive = true`), distintos de `SERVICE` y `LABOR` (`type NOT IN ('SERVICE', 'LABOR')`) y con `minStockAlert > 0` que cumplan stock fisico menor o igual al umbral minimo (`physicalQty <= minStockAlert` en `warehouseId`, o `SUM(physicalQty) <= minStockAlert` consolidado si no se indica sede). |

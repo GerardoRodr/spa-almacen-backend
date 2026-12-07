@@ -76,6 +76,20 @@ export class ItemFilterDto {
   categoryId?: string;
 
   @ApiPropertyOptional({
+    example: 'BOLSA',
+    description:
+      'Filtrar por unidad de medida base (coincidencia parcial insensible a mayusculas)',
+  })
+  @IsOptional()
+  @Transform(({ value }) =>
+    typeof value === 'string' && (value.trim() === '' || value === 'ALL')
+      ? undefined
+      : value,
+  )
+  @IsString({ message: 'La unidad base debe ser una cadena de texto' })
+  baseUnit?: string;
+
+  @ApiPropertyOptional({
     example: false,
     description: 'Incluir items desactivados logicamente (por defecto false)',
   })

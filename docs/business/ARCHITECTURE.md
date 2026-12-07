@@ -800,7 +800,7 @@ Todos los endpoints estan protegidos por defecto con `JwtAuthGuard` (salvo rutas
 - `PATCH  /warehouses/:id/stock/:itemId/valuation` -> [ADMIN, MODERATOR] Valorizacion manual de CPP en stock.
 
 ### 5.3. Catalogo de Items, Categorias, Alias S10 y Unidades de Medida
-- `GET    /items`                               -> Lista paginada de insumos (filtros por SKU/nombre, tipo incluyendo `SERVICE` y `LABOR`, categoria, `isPerishable`, `includeInactive`, `lowStockOnly` y `warehouseId`; `lowStockOnly` excluye inactivos, `SERVICE` y `LABOR`).
+- `GET    /items`                               -> Lista paginada de insumos (filtros por SKU/nombre, tipo incluyendo `SERVICE` y `LABOR`, categoria, `baseUnit`, `isPerishable`, `includeInactive`, `lowStockOnly` y `warehouseId`; `lowStockOnly` excluye inactivos, `SERVICE` y `LABOR`).
 - `GET    /items/next-sku`                      -> Previsualizacion de siguiente SKU sugerido (`MAT`/`HER`/`EQU`/`MAQ`/`SER`/`MDO`).
 - `POST   /items`                               -> [ADMIN, MODERATOR, WAREHOUSE_KEEPER] Alta de item con soporte de `trackLot` y `trackExpiration` (almacenero con SKU automatico y costo inicial cero; rechaza `initialStock` positivo para `SERVICE` y `LABOR`).
 - `GET    /items/perishable-alerts`             -> Alertas de perecibles activos con stock positivo y fecha de ultima compra vigente (`isReverted = false`).

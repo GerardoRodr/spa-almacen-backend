@@ -666,6 +666,22 @@ describe('ItemsService', () => {
       );
     });
 
+    it('debe filtrar por baseUnit de forma parcial e insensible a mayusculas en findAll', async () => {
+      vi.spyOn(prisma.item, 'count').mockResolvedValue(0);
+      vi.spyOn(prisma.item, 'findMany').mockResolvedValue([] as any);
+
+      await service.findAll({ baseUnit: '  bolsa  ' });
+
+      expect(prisma.item.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            isActive: true,
+            baseUnit: { contains: 'bolsa', mode: 'insensitive' },
+          }),
+        }),
+      );
+    });
+
     it('debe rechazar eliminacion cuando el insumo tiene stock fisico o reservado > 0', async () => {
       vi.spyOn(prisma.item, 'findUnique').mockResolvedValue({
         id: 'item-1',
