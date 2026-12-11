@@ -11,10 +11,14 @@ import {
   ApiResponse,
   ApiBearerAuth,
 } from '@nestjs/swagger';
+import { Role } from '@prisma/client';
 import { DashboardService } from './dashboard.service.js';
 import { DashboardFilterDto } from './dto/dashboard-filter.dto.js';
 import { DashboardMetricsDto } from './dto/dashboard-metrics.dto.js';
+import { DashboardTransferSummaryDto } from './dto/dashboard-transfer-summary.dto.js';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
+import { RolesGuard } from '../../common/guards/roles.guard.js';
+import { Roles } from '../../common/decorators/roles.decorator.js';
 import { CostMaskingInterceptor } from '../../common/interceptors/cost-masking.interceptor.js';
 
 @ApiTags('Dashboard y Analitica')
@@ -76,5 +80,22 @@ export class DashboardController {
   })
   getLogicalReservations() {
     return this.dashboardService.getLogicalReservations();
+  }
+
+  @Get('transfer-summary')
+  @UseGuards(RolesGuard)
+  @Roles(Role.ADMIN, Role.MODERATOR)
+  @UseInterceptors(CostMaskingInterceptor)
+  @ApiOperation({
+    summary:
+      'Resumen valorizado en soles de transferencias entre almacenes agrupado por ruta origen -> destino (exclusivo ADMIN y MODERATOR)',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Resumen valorizado de transferencias obtenido exitosamente',
+    type: DashboardTransferSummaryDto,
+  })
+  getTransferSummary(@Query() filter: DashboardFilterDto) {
+    return this.dashboardService.getTransferSummary(filter.warehouseId);
   }
 }

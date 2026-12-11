@@ -242,4 +242,119 @@ describe('DashboardService', () => {
       expect(result[0].requiredQty).toBe(500);
     });
   });
+
+  describe('getTransferSummary', () => {
+    it('debe consolidar montos y rutas de transferencias entre almacenes en modo ALL', async () => {
+      vi.spyOn(prisma, '$queryRaw').mockResolvedValueOnce([
+        {
+          originWarehouseId: 'wh-central',
+          originWarehouseName: 'Almacen Central',
+          originWarehouseType: 'CENTRAL',
+          destWarehouseId: 'wh-obra-1',
+          destWarehouseName: 'Obra Torre',
+          destWarehouseType: 'PROJECT_SITE',
+          transferCount: 3,
+          completedCount: 2,
+          inTransitCount: 1,
+          totalAmountPEN: 12500.5,
+          completedAmountPEN: 8000,
+          inTransitAmountPEN: 4300.5,
+          discrepancyAmountPEN: 200,
+          lastDispatchedAt: new Date('2026-12-10T10:00:00Z'),
+        },
+        {
+          originWarehouseId: 'wh-obra-1',
+          originWarehouseName: 'Obra Torre',
+          originWarehouseType: 'PROJECT_SITE',
+          destWarehouseId: 'wh-obra-2',
+          destWarehouseName: 'Obra Puente',
+          destWarehouseType: 'PROJECT_SITE',
+          transferCount: 1,
+          completedCount: 1,
+          inTransitCount: 0,
+          totalAmountPEN: 1500,
+          completedAmountPEN: 1500,
+          inTransitAmountPEN: 0,
+          discrepancyAmountPEN: 0,
+          lastDispatchedAt: new Date('2026-12-09T15:00:00Z'),
+        },
+      ]);
+
+      const summary = await service.getTransferSummary('ALL');
+
+      expect(summary.warehouseId).toBe('ALL');
+      expect(summary.totalTransfers).toBe(4);
+      expect(summary.completedTransfers).toBe(3);
+      expect(summary.inTransitTransfers).toBe(1);
+      expect(summary.totalAmountPEN).toBe(14000.5);
+      expect(summary.completedAmountPEN).toBe(9500);
+      expect(summary.inTransitAmountPEN).toBe(4300.5);
+      expect(summary.discrepancyAmountPEN).toBe(200);
+      expect(summary.outgoingAmountPEN).toBe(14000.5);
+      expect(summary.incomingAmountPEN).toBe(14000.5);
+      expect(summary.routes.length).toBe(2);
+      expect(summary.routes[0].originWarehouseName).toBe('Almacen Central');
+      expect(summary.routes[0].destWarehouseName).toBe('Obra Torre');
+    });
+
+    it('debe separar montos enviados y recibidos cuando se consulta una sede especifica', async () => {
+      vi.spyOn(prisma.warehouse, 'findUnique').mockResolvedValue({
+        id: 'wh-obra-1',
+        name: 'Obra Torre',
+        type: WarehouseType.PROJECT_SITE,
+      } as any);
+
+      vi.spyOn(prisma, '$queryRaw').mockResolvedValueOnce([
+        {
+          originWarehouseId: 'wh-central',
+          originWarehouseName: 'Almacen Central',
+          originWarehouseType: 'CENTRAL',
+          destWarehouseId: 'wh-obra-1',
+          destWarehouseName: 'Obra Torre',
+          destWarehouseType: 'PROJECT_SITE',
+          transferCount: 2,
+          completedCount: 2,
+          inTransitCount: 0,
+          totalAmountPEN: 9000,
+          completedAmountPEN: 9000,
+          inTransitAmountPEN: 0,
+          discrepancyAmountPEN: 0,
+          lastDispatchedAt: null,
+        },
+        {
+          originWarehouseId: 'wh-obra-1',
+          originWarehouseName: 'Obra Torre',
+          originWarehouseType: 'PROJECT_SITE',
+          destWarehouseId: 'wh-central',
+          destWarehouseName: 'Almacen Central',
+          destWarehouseType: 'CENTRAL',
+          transferCount: 1,
+          completedCount: 0,
+          inTransitCount: 1,
+          totalAmountPEN: 2400,
+          completedAmountPEN: 0,
+          inTransitAmountPEN: 2400,
+          discrepancyAmountPEN: 0,
+          lastDispatchedAt: null,
+        },
+      ]);
+
+      const summary = await service.getTransferSummary('wh-obra-1');
+
+      expect(summary.warehouseId).toBe('wh-obra-1');
+      expect(summary.warehouseName).toBe('Obra Torre');
+      expect(summary.totalAmountPEN).toBe(11400);
+      expect(summary.incomingAmountPEN).toBe(9000);
+      expect(summary.outgoingAmountPEN).toBe(2400);
+      expect(summary.inTransitAmountPEN).toBe(2400);
+    });
+
+    it('debe lanzar NotFoundException si el almacen consultado en getTransferSummary no existe', async () => {
+      vi.spyOn(prisma.warehouse, 'findUnique').mockResolvedValue(null);
+
+      await expect(service.getTransferSummary('wh-inexistente')).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+  });
 });

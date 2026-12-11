@@ -13,8 +13,8 @@ Este modulo centraliza los calculos analiticos, consolidacion multi-sede y metri
   - Las consultas SQL nativas de **valorizacion y SKUs activos** (`GET /metrics`), **comparativa de stock** (`GET /stock-comparison`) y **conteo de insumos criticos** (`GET /metrics`) filtran estrictamente `Item.isActive = true`, excluyendo items desactivados logicamente.
   - Adicionalmente, el conteo de insumos criticos (`criticalItemsCount`) y las reposiciones urgentes excluyen explicitamente items de tipo `SERVICE` y `LABOR` (`Item.type NOT IN ('SERVICE', 'LABOR')`).
 - **Proteccion Financiera RBAC (`CostMaskingInterceptor`):**
-  - Los usuarios con rol `ADMIN` y `MODERATOR` acceden a las cifras monetarias completas (`inventoryValuationPEN`, `suppliesValuationPEN`, `toolsInvestmentPEN`).
-  - Los usuarios con rol `WAREHOUSE_KEEPER` reciben las respuestas con los campos monetarios completamente purgados (incluido `suppliesValuationPEN`), visualizando unicamente los volumenes fisicos, SKUs y conteos operativos.
+  - Los usuarios con rol `ADMIN` y `MODERATOR` acceden a las cifras monetarias completas (`inventoryValuationPEN`, `suppliesValuationPEN`, `toolsInvestmentPEN`, y el resumen valorizado de transferencias `GET /transfer-summary`).
+  - Los usuarios con rol `WAREHOUSE_KEEPER` reciben las respuestas con los campos monetarios completamente purgados (incluido `suppliesValuationPEN`) y tienen restringido (`403 Forbidden`) el endpoint `GET /dashboard/transfer-summary`, visualizando unicamente los volumenes fisicos, SKUs y conteos operativos.
 - **Soporte Multi-Sede y Consolidado:**
   - `warehouseId = 'ALL'` (o sin parametro): Agrega las existencias y compras activas a nivel de toda la corporacion (todas las obras y almacen central).
   - `warehouseId = <UUID>`: Filtra las existencias, valorizaciones, compras activas y alertas para un frente de obra o almacen especifico.
@@ -24,7 +24,7 @@ Este modulo centraliza los calculos analiticos, consolidacion multi-sede y metri
   - Conteo calculado en motor SQL de insumos activos (`Item.isActive = true`), distintos de `SERVICE` y `LABOR` (`Item.type NOT IN ('SERVICE', 'LABOR')`) y con `minStockAlert > 0`, cuyo stock fisico se encuentra en o por debajo del umbral configurado (`physicalQty <= minStockAlert` para una sede especifica, o `SUM(physicalQty) <= minStockAlert` consolidado para `ALL`).
 
 - **Ruta Base:** `/api/v1/dashboard`
-- **Entidades Vinculadas:** `Stock`, `Item`, `Warehouse`, `Purchase`, `ToolCustody`, `ProjectRequirement`
+- **Entidades Vinculadas:** `Stock`, `Item`, `Warehouse`, `Purchase`, `Transfer`, `TransferItem`, `ToolCustody`, `ProjectRequirement`
 
 ---
 
@@ -163,4 +163,50 @@ Lista los insumos que se encuentran comprometidos (`allocatedQty`) en Almacen Ce
     "requiredQty": 1200.0
   }
 ]
+```
+
+---
+
+### 2.5 Resumen Valorizado de Transferencias entre Almacenes (`GET /transfer-summary`)
+Calcula el monto total en Soles (PEN) de las transferencias activas entre almacenes (`Transfer.status != 'CANCELLED'`) a partir de `TransferItem.unitCostSnapshot`, devolviendo el acumulado general, el desglose entre monto recepcionado, monto en transito y mermas en ruta, los flujos de salida/ingreso cuando se consulta una sede especifica y el detalle agrupado por cada ruta (`Almacen Origen -> Almacen Destino`).
+
+- **Metodo:** `GET`
+- **Ruta:** `/api/v1/dashboard/transfer-summary`
+- **Acceso:** Exclusivo para `ADMIN` y `MODERATOR` (`RolesGuard` + `CostMaskingInterceptor`; `WAREHOUSE_KEEPER` recibe `403 Forbidden`)
+- **Query Params:**
+  - `warehouseId` (opcional): UUID de sede (filtra transferencias donde participe como origen o destino) o `'ALL'` para consolidado general.
+
+**Ejemplo de Respuesta Exitosa (200 OK):**
+```json
+{
+  "warehouseId": "ALL",
+  "warehouseName": "Consolidado General (Todas las Sedes)",
+  "totalTransfers": 4,
+  "completedTransfers": 3,
+  "inTransitTransfers": 1,
+  "totalAmountPEN": 14000.5,
+  "completedAmountPEN": 9500.0,
+  "inTransitAmountPEN": 4300.5,
+  "discrepancyAmountPEN": 200.0,
+  "outgoingAmountPEN": 14000.5,
+  "incomingAmountPEN": 14000.5,
+  "routes": [
+    {
+      "originWarehouseId": "b0000000-0000-4000-8000-000000000001",
+      "originWarehouseName": "Almacen Central",
+      "originWarehouseType": "CENTRAL",
+      "destWarehouseId": "b0000000-0000-4000-8000-000000000002",
+      "destWarehouseName": "Almacen Obra Torre",
+      "destWarehouseType": "PROJECT_SITE",
+      "transferCount": 3,
+      "completedCount": 2,
+      "inTransitCount": 1,
+      "totalAmountPEN": 12500.5,
+      "completedAmountPEN": 8000.0,
+      "inTransitAmountPEN": 4300.5,
+      "discrepancyAmountPEN": 200.0,
+      "lastDispatchedAt": "2026-12-10T10:00:00.000Z"
+    }
+  ]
+}
 ```

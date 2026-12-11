@@ -2,35 +2,56 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { NON_STOCK_ITEM_TYPES } from '../../common/services/sequence-generator.service.js';
 import { DashboardMetricsDto } from './dto/dashboard-metrics.dto.js';
+import {
+  DashboardTransferRouteDto,
+  DashboardTransferSummaryDto,
+} from './dto/dashboard-transfer-summary.dto.js';
 
 @Injectable()
 export class DashboardService {
   constructor(private readonly prisma: PrismaService) {}
 
-  // Consulta metricas consolidadas o por sede para tarjetas de KPI
-  async getMetrics(warehouseId?: string): Promise<DashboardMetricsDto> {
-    let targetWarehouseName = 'Consolidado General (Todas las Sedes)';
-    let targetWarehouseType = 'CONSOLIDATED';
-
+  private async resolveWarehouseTarget(warehouseId?: string) {
     const isSpecificWarehouse =
       warehouseId !== undefined &&
       warehouseId !== null &&
       warehouseId !== '' &&
       warehouseId !== 'ALL';
 
-    if (isSpecificWarehouse) {
-      const warehouse = await this.prisma.warehouse.findUnique({
-        where: { id: warehouseId },
-        select: { id: true, name: true, type: true },
-      });
-
-      if (!warehouse) {
-        throw new NotFoundException('Almacen no encontrado');
-      }
-
-      targetWarehouseName = warehouse.name;
-      targetWarehouseType = warehouse.type;
+    if (!isSpecificWarehouse) {
+      return {
+        isSpecificWarehouse: false,
+        warehouseId: 'ALL',
+        warehouseName: 'Consolidado General (Todas las Sedes)',
+        warehouseType: 'CONSOLIDATED',
+      };
     }
+
+    const warehouse = await this.prisma.warehouse.findUnique({
+      where: { id: warehouseId },
+      select: { id: true, name: true, type: true },
+    });
+
+    if (!warehouse) {
+      throw new NotFoundException('Almacen no encontrado');
+    }
+
+    return {
+      isSpecificWarehouse: true,
+      warehouseId: warehouse.id,
+      warehouseName: warehouse.name,
+      warehouseType: warehouse.type,
+    };
+  }
+
+  // Consulta metricas consolidadas o por sede para tarjetas de KPI
+  async getMetrics(warehouseId?: string): Promise<DashboardMetricsDto> {
+    const target = await this.resolveWarehouseTarget(warehouseId);
+    const {
+      isSpecificWarehouse,
+      warehouseName: targetWarehouseName,
+      warehouseType: targetWarehouseType,
+    } = target;
 
     // Inversion y valorizacion calculada directamente en PostgreSQL
     let valuationRows: Array<{
@@ -129,7 +150,7 @@ export class DashboardService {
       toolsInvestmentPEN: Number(toolsValuation.toFixed(2)),
       toolsInField,
       criticalItemsCount,
-      warehouseId: isSpecificWarehouse ? warehouseId : 'ALL',
+      warehouseId: target.warehouseId,
       warehouseName: targetWarehouseName,
       warehouseType: targetWarehouseType,
     };
@@ -265,5 +286,145 @@ export class DashboardService {
       allocatedQty: Number(r.allocatedQty),
       requiredQty: Number(r.requiredQty),
     }));
+  }
+
+  // Resumen monetario de transferencias entre almacenes agrupado por ruta origen -> destino
+  async getTransferSummary(warehouseId?: string): Promise<DashboardTransferSummaryDto> {
+    const target = await this.resolveWarehouseTarget(warehouseId);
+
+    type RawTransferRouteRow = {
+      originWarehouseId: string;
+      originWarehouseName: string;
+      originWarehouseType: string;
+      destWarehouseId: string;
+      destWarehouseName: string;
+      destWarehouseType: string;
+      transferCount: string | number;
+      completedCount: string | number;
+      inTransitCount: string | number;
+      totalAmountPEN: string | number;
+      completedAmountPEN: string | number;
+      inTransitAmountPEN: string | number;
+      discrepancyAmountPEN: string | number;
+      lastDispatchedAt: Date | string | null;
+    };
+
+    const rawRows = target.isSpecificWarehouse
+      ? await this.prisma.$queryRaw<RawTransferRouteRow[]>`
+          SELECT
+            t."originWarehouseId" AS "originWarehouseId",
+            ow."name" AS "originWarehouseName",
+            ow."type"::text AS "originWarehouseType",
+            t."destWarehouseId" AS "destWarehouseId",
+            dw."name" AS "destWarehouseName",
+            dw."type"::text AS "destWarehouseType",
+            COUNT(DISTINCT t."id")::int AS "transferCount",
+            COUNT(DISTINCT CASE WHEN t."status" IN ('COMPLETED', 'DISCREPANCY') THEN t."id" END)::int AS "completedCount",
+            COUNT(DISTINCT CASE WHEN t."status" IN ('PENDING', 'IN_TRANSIT') THEN t."id" END)::int AS "inTransitCount",
+            COALESCE(SUM(ti."dispatchedQty" * ti."unitCostSnapshot"), 0)::numeric AS "totalAmountPEN",
+            COALESCE(SUM(CASE WHEN t."status" IN ('COMPLETED', 'DISCREPANCY') THEN COALESCE(ti."receivedQty", ti."dispatchedQty") * ti."unitCostSnapshot" ELSE 0 END), 0)::numeric AS "completedAmountPEN",
+            COALESCE(SUM(CASE WHEN t."status" IN ('PENDING', 'IN_TRANSIT') THEN ti."dispatchedQty" * ti."unitCostSnapshot" ELSE 0 END), 0)::numeric AS "inTransitAmountPEN",
+            COALESCE(SUM(CASE WHEN t."status" = 'DISCREPANCY' THEN COALESCE(ti."discrepancyQty", 0) * ti."unitCostSnapshot" ELSE 0 END), 0)::numeric AS "discrepancyAmountPEN",
+            MAX(COALESCE(t."dispatchedAt", t."createdAt")) AS "lastDispatchedAt"
+          FROM "Transfer" t
+          JOIN "Warehouse" ow ON t."originWarehouseId" = ow."id"
+          JOIN "Warehouse" dw ON t."destWarehouseId" = dw."id"
+          JOIN "TransferItem" ti ON ti."transferId" = t."id"
+          WHERE t."status" != 'CANCELLED'
+            AND (t."originWarehouseId" = ${target.warehouseId} OR t."destWarehouseId" = ${target.warehouseId})
+          GROUP BY
+            t."originWarehouseId", ow."name", ow."type",
+            t."destWarehouseId", dw."name", dw."type"
+          ORDER BY "totalAmountPEN" DESC, ow."name" ASC, dw."name" ASC
+        `
+      : await this.prisma.$queryRaw<RawTransferRouteRow[]>`
+          SELECT
+            t."originWarehouseId" AS "originWarehouseId",
+            ow."name" AS "originWarehouseName",
+            ow."type"::text AS "originWarehouseType",
+            t."destWarehouseId" AS "destWarehouseId",
+            dw."name" AS "destWarehouseName",
+            dw."type"::text AS "destWarehouseType",
+            COUNT(DISTINCT t."id")::int AS "transferCount",
+            COUNT(DISTINCT CASE WHEN t."status" IN ('COMPLETED', 'DISCREPANCY') THEN t."id" END)::int AS "completedCount",
+            COUNT(DISTINCT CASE WHEN t."status" IN ('PENDING', 'IN_TRANSIT') THEN t."id" END)::int AS "inTransitCount",
+            COALESCE(SUM(ti."dispatchedQty" * ti."unitCostSnapshot"), 0)::numeric AS "totalAmountPEN",
+            COALESCE(SUM(CASE WHEN t."status" IN ('COMPLETED', 'DISCREPANCY') THEN COALESCE(ti."receivedQty", ti."dispatchedQty") * ti."unitCostSnapshot" ELSE 0 END), 0)::numeric AS "completedAmountPEN",
+            COALESCE(SUM(CASE WHEN t."status" IN ('PENDING', 'IN_TRANSIT') THEN ti."dispatchedQty" * ti."unitCostSnapshot" ELSE 0 END), 0)::numeric AS "inTransitAmountPEN",
+            COALESCE(SUM(CASE WHEN t."status" = 'DISCREPANCY' THEN COALESCE(ti."discrepancyQty", 0) * ti."unitCostSnapshot" ELSE 0 END), 0)::numeric AS "discrepancyAmountPEN",
+            MAX(COALESCE(t."dispatchedAt", t."createdAt")) AS "lastDispatchedAt"
+          FROM "Transfer" t
+          JOIN "Warehouse" ow ON t."originWarehouseId" = ow."id"
+          JOIN "Warehouse" dw ON t."destWarehouseId" = dw."id"
+          JOIN "TransferItem" ti ON ti."transferId" = t."id"
+          WHERE t."status" != 'CANCELLED'
+          GROUP BY
+            t."originWarehouseId", ow."name", ow."type",
+            t."destWarehouseId", dw."name", dw."type"
+          ORDER BY "totalAmountPEN" DESC, ow."name" ASC, dw."name" ASC
+        `;
+
+    const roundMoney = (val: string | number | undefined): number =>
+      Number((Number(val ?? 0)).toFixed(2));
+
+    const routes: DashboardTransferRouteDto[] = rawRows.map((row) => ({
+      originWarehouseId: row.originWarehouseId,
+      originWarehouseName: row.originWarehouseName,
+      originWarehouseType: row.originWarehouseType,
+      destWarehouseId: row.destWarehouseId,
+      destWarehouseName: row.destWarehouseName,
+      destWarehouseType: row.destWarehouseType,
+      transferCount: Number(row.transferCount ?? 0),
+      completedCount: Number(row.completedCount ?? 0),
+      inTransitCount: Number(row.inTransitCount ?? 0),
+      totalAmountPEN: roundMoney(row.totalAmountPEN),
+      completedAmountPEN: roundMoney(row.completedAmountPEN),
+      inTransitAmountPEN: roundMoney(row.inTransitAmountPEN),
+      discrepancyAmountPEN: roundMoney(row.discrepancyAmountPEN),
+      lastDispatchedAt: row.lastDispatchedAt
+        ? new Date(row.lastDispatchedAt).toISOString()
+        : null,
+    }));
+
+    const totalTransfers = routes.reduce((acc, r) => acc + r.transferCount, 0);
+    const completedTransfers = routes.reduce((acc, r) => acc + r.completedCount, 0);
+    const inTransitTransfers = routes.reduce((acc, r) => acc + r.inTransitCount, 0);
+    const totalAmountPEN = roundMoney(routes.reduce((acc, r) => acc + r.totalAmountPEN, 0));
+    const completedAmountPEN = roundMoney(routes.reduce((acc, r) => acc + r.completedAmountPEN, 0));
+    const inTransitAmountPEN = roundMoney(routes.reduce((acc, r) => acc + r.inTransitAmountPEN, 0));
+    const discrepancyAmountPEN = roundMoney(
+      routes.reduce((acc, r) => acc + r.discrepancyAmountPEN, 0),
+    );
+
+    const outgoingAmountPEN = target.isSpecificWarehouse
+      ? roundMoney(
+          routes
+            .filter((r) => r.originWarehouseId === target.warehouseId)
+            .reduce((acc, r) => acc + r.totalAmountPEN, 0),
+        )
+      : totalAmountPEN;
+
+    const incomingAmountPEN = target.isSpecificWarehouse
+      ? roundMoney(
+          routes
+            .filter((r) => r.destWarehouseId === target.warehouseId)
+            .reduce((acc, r) => acc + r.totalAmountPEN, 0),
+        )
+      : totalAmountPEN;
+
+    return {
+      warehouseId: target.warehouseId,
+      warehouseName: target.warehouseName,
+      totalTransfers,
+      completedTransfers,
+      inTransitTransfers,
+      totalAmountPEN,
+      completedAmountPEN,
+      inTransitAmountPEN,
+      discrepancyAmountPEN,
+      outgoingAmountPEN,
+      incomingAmountPEN,
+      routes,
+    };
   }
 }

@@ -920,3 +920,4 @@ Todos los endpoints estan protegidos por defecto con `JwtAuthGuard` (salvo rutas
 - `GET    /dashboard/stock-comparison`          -> Comparativa de existencias entre Central y Obras (excluye items inactivos).
 - `GET    /dashboard/urgent-replenishments`     -> Listado de alertas de stock minimo prioritario.
 - `GET    /dashboard/logical-reservations`      -> Resumen de reservas logicas activas en Central.
+- `GET    /dashboard/transfer-summary`          -> [ADMIN, MODERATOR] Resumen monetario de transferencias activas entre almacenes agrupado por ruta origen -> destino.
