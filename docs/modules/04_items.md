@@ -26,7 +26,7 @@ Adicionalmente, este modulo implementa la capa de homologacion de nombres crudos
 ## 2. Endpoints
 
 ### 2.1 Listar Catalogo Paginado
-Obtiene el listado de insumos, herramientas, equipos, maquinaria y servicios con paginacion, busqueda por texto en SKU, nombre o descripcion, filtro por tipo de recurso, filtro por clasificacion personalizada (`categoryId`), filtro de perecibles, filtro de inactivos y filtro de stock critico (`lowStockOnly`). Aplica `CostMaskingInterceptor` para enmascarar `averageCost` dentro de `stocks` ante usuarios `WAREHOUSE_KEEPER`.
+Obtiene el listado de insumos, herramientas, equipos, maquinaria y servicios con paginacion, busqueda por texto en SKU, nombre o descripcion, filtro por tipo de recurso, filtro por clasificacion personalizada (`categoryId`), filtro de perecibles, filtro de inactivos, filtro de existencias positivas (`inStockOnly`) y filtro de stock critico (`lowStockOnly`). Aplica `CostMaskingInterceptor` para enmascarar `averageCost` dentro de `stocks` ante usuarios `WAREHOUSE_KEEPER`.
 
 Por defecto retorna unicamente items activos (`isActive: true`), salvo que se envie `includeInactive=true`. Los parametros de texto/seleccion (`search`, `type`, `categoryId`, `warehouseId`) sanean automaticamente cadenas vacias (o el literal `'ALL'` en `type`, `categoryId` y `warehouseId`) a `undefined`.
 
@@ -48,7 +48,8 @@ Por defecto retorna unicamente items activos (`isActive: true`), salvo que se en
 | `isPerishable` | boolean (`true` \| `false`) | opcional | Filtrar insumos perecibles o no perecibles (acepta `true`/`false`, `1`/`0`). |
 | `includeInactive` | boolean (`true` \| `false`) | `false` | Si es `true`, incluye items desactivados logicamente (`isActive: false`). Si se omite o es `false`, filtra `isActive: true`. |
 | `lowStockOnly` | boolean (`true` \| `false`) | `false` | Si es `true`, retorna unicamente items activos (`isActive = true`), distintos de `SERVICE` y `LABOR` (`type NOT IN ('SERVICE', 'LABOR')`) y con `minStockAlert > 0` que cumplan stock fisico menor o igual al umbral minimo (`physicalQty <= minStockAlert` en `warehouseId`, o `SUM(physicalQty) <= minStockAlert` consolidado si no se indica sede). |
-| `warehouseId` | string (UUID) | opcional | Almacen de referencia evaluado cuando `lowStockOnly=true`. Valores vacios o `'ALL'` se sanean a `undefined`. |
+| `inStockOnly` | boolean (`true` \| `false`) | `false` | Si es `true`, retorna unicamente items que mantengan stock fisico mayor a cero (`physicalQty > 0`) en el `warehouseId` indicado o en al menos un almacen cuando se omite `warehouseId`. |
+| `warehouseId` | string (UUID) | opcional | Almacen de referencia evaluado cuando `lowStockOnly=true` o `inStockOnly=true`. Valores vacios o `'ALL'` se sanean a `undefined`. |
 
 **Ejemplo de Peticion:**
 ```http

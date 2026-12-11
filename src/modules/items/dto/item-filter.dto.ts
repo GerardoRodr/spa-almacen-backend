@@ -116,8 +116,22 @@ export class ItemFilterDto {
   lowStockOnly?: boolean;
 
   @ApiPropertyOptional({
+    example: false,
+    description:
+      'Filtrar unicamente insumos con stock fisico mayor a cero (en warehouseId si se indica, o en al menos un almacen)',
+  })
+  @IsOptional()
+  @Transform(({ value }) => {
+    if (value === 'true' || value === true || value === 1 || value === '1') return true;
+    if (value === 'false' || value === false || value === 0 || value === '0') return false;
+    return undefined;
+  })
+  @IsBoolean({ message: 'inStockOnly debe ser un valor booleano' })
+  inStockOnly?: boolean;
+
+  @ApiPropertyOptional({
     example: 'b0000000-0000-4000-8000-000000000001',
-    description: 'Almacen de referencia cuando se filtra por lowStockOnly',
+    description: 'Almacen de referencia cuando se filtra por lowStockOnly o inStockOnly',
   })
   @IsOptional()
   @Transform(({ value }) =>

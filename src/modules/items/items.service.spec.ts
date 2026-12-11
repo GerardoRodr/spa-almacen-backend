@@ -259,6 +259,47 @@ describe('ItemsService', () => {
     );
   });
 
+  it('debe filtrar items con stock fisico mayor a cero en cualquier almacen cuando inStockOnly es true sin warehouseId', async () => {
+    vi.spyOn(prisma.item, 'count').mockResolvedValue(4);
+    vi.spyOn(prisma.item, 'findMany').mockResolvedValue([] as any);
+
+    await service.findAll({ inStockOnly: true });
+
+    expect(prisma.item.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          isActive: true,
+          stocks: {
+            some: {
+              physicalQty: { gt: 0 },
+            },
+          },
+        }),
+      }),
+    );
+  });
+
+  it('debe filtrar items con stock fisico mayor a cero en la sede indicada cuando inStockOnly es true con warehouseId', async () => {
+    vi.spyOn(prisma.item, 'count').mockResolvedValue(2);
+    vi.spyOn(prisma.item, 'findMany').mockResolvedValue([] as any);
+
+    await service.findAll({ inStockOnly: true, warehouseId: 'wh-central' });
+
+    expect(prisma.item.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          isActive: true,
+          stocks: {
+            some: {
+              physicalQty: { gt: 0 },
+              warehouseId: 'wh-central',
+            },
+          },
+        }),
+      }),
+    );
+  });
+
   it('debe lanzar ConflictException si el alias S10 ya existe al registrar', async () => {
     vi.spyOn(prisma.item, 'findUnique').mockResolvedValue({ id: 'item-1', stocks: [] } as any);
     vi.spyOn(prisma.itemAlias, 'findFirst').mockResolvedValue({ id: 'alias-1' } as any);

@@ -134,6 +134,15 @@ export class ItemsService {
       where.id = { in: critRows.map((r) => r.itemId) };
     }
 
+    if (filter.inStockOnly) {
+      where.stocks = {
+        some: {
+          physicalQty: { gt: 0 },
+          ...(filter.warehouseId ? { warehouseId: filter.warehouseId } : {}),
+        },
+      };
+    }
+
     const [total, data] = await Promise.all([
       this.prisma.item.count({ where }),
       this.prisma.item.findMany({
